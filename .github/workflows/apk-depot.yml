@@ -1,0 +1,78 @@
+name: Dépôt APK
+
+# Publie l'APK d'une release GitHub dans le dépôt de l'application.
+# Déclenché à la publication d'une release, ou à la main (onglet Actions).
+#
+# Secrets/variables du dépôt :
+#   secrets.APK_HUB_TOKEN  jeton d'envoi du serveur (X-Admin-Token)
+#   vars.APK_HUB_URL       adresse du serveur (ex. https://exemple.fr)
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag de la release à déposer"
+        required: true
+
+permissions:
+  contents: read
+
+# Une seule publication à la fois : deux envois simultanés du même fichier
+# peuvent se marcher dessus.
+concurrency:
+  group: apk-depot
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Vérifier la configuration
+        env:
+          HUB: ${{ vars.APK_HUB_URL }}
+          TOKEN: ${{ secrets.APK_HUB_TOKEN }}
+        run: |
+          if [ -z "$HUB" ]; then echo "::error::Variable APK_HUB_URL absente."; exit 1; fi
+          if [ -z "$TOKEN" ]; then echo "::error::Secret APK_HUB_TOKEN absent."; exit 1; fi
+          echo "Serveur : $HUB"
+
+      - name: Récupérer l'APK de la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="${RELEASE_TAG:-$INPUT_TAG}"
+          if [ -z "$TAG" ]; then echo "::error::Aucun tag fourni."; exit 1; fi
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          mkdir -p out
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.apk' --dir out
+          ls -l out
+
+      - name: Déposer dans le dépôt
+        env:
+          HUB: ${{ vars.APK_HUB_URL }}
+          TOKEN: ${{ secrets.APK_HUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          FILE="$(find out -maxdepth 1 -name '*.apk' | head -1)"
+          [ -n "$FILE" ] || { echo "::error::Aucun .apk dans la release $TAG."; exit 1; }
+
+          # v0.2.0 -> versionName 0.2.0, versionCode 200 (major*10000+minor*100+patch)
+          VERSION="${TAG#v}"
+          IFS=. read -r MAJ MIN PAT <<< "$VERSION"
+          MAJ="${MAJ:-0}"; MIN="${MIN:-0}"; PAT="${PAT:-0}"
+          CODE=$(( 10#$MAJ * 10000 + 10#$MIN * 100 + 10#$PAT ))
+
+          NAME="scolevia-${VERSION}.apk"
+          echo "Envoi de $NAME (version $VERSION, code $CODE)"
+          curl -fsS -X POST --data-binary @"$FILE" \
+            -H "X-Admin-Token: $TOKEN" \
+            -H "X-Filename: $NAME" \
+            -H "X-Version: ${VERSION} (${CODE})" \
+            -H "X-Note: ${TAG} · release GitHub" \
+            "${HUB}/apk/upload"
+          echo
+          echo "### $NAME déposé — $HUB/apk/" >> "$GITHUB_STEP_SUMMARY"
