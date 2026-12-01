@@ -51,26 +51,23 @@ curl -X POST --data-binary @app-release.apk \
 Un fichier déposé directement dans le volume (`/data/apk/`) apparaît aussi dans
 l'index : le disque fait foi, l'index JSON n'est qu'un complément.
 
-## Dépôt automatique depuis GitHub Actions
+## Dépôt automatique depuis GitHub
 
-À ajouter dans le dépôt quand le projet Android y sera (`.github/workflows/android.yml`) :
+`.github/workflows/apk-depot.yml` publie l'APK **à chaque release publiée** :
+le workflow télécharge l'`.apk` de la release, en déduit la version du tag
+(`v0.2.0` → `0.2.0`, code `200`) et l'envoie au dépôt. Relançable à la main
+(onglet Actions → *Dépôt APK* → *Run workflow* → saisir le tag).
 
-```yaml
-- name: Déposer l'APK dans le dépôt
-  if: env.APK_HUB_TOKEN != ''
-  env:
-    APK_HUB_TOKEN: ${{ secrets.APK_HUB_TOKEN }}
-  run: |
-    curl -fsS -X POST --data-binary @app/build/outputs/apk/release/app-release.apk \
-      -H "X-Admin-Token: $APK_HUB_TOKEN" \
-      -H "X-Filename: scolevia-${{ env.VERSION_NAME }}.apk" \
-      -H "X-Version: ${{ env.VERSION_NAME }} (${{ env.VERSION_CODE }})" \
-      -H "X-Note: ${{ github.sha }} · ${{ github.ref_name }}" \
-      https://scolevia.deloffre.fr/apk/upload
-```
+Configuration, une seule fois, sur le dépôt :
 
-Le secret `APK_HUB_TOKEN` doit contenir la valeur d'`ADMIN_TOKEN` du serveur.
-Sans ce secret, l'étape s'ignore et le build reste vert.
+| Type | Nom | Valeur |
+|---|---|---|
+| secret | `APK_HUB_TOKEN` | la valeur d'`ADMIN_TOKEN` du serveur |
+| variable | `APK_HUB_URL` | l'adresse du serveur (ex. `https://exemple.fr`) |
+
+L'adresse est dans une **variable** et non dans le workflow : le dépôt peut être
+public sans y exposer l'infrastructure. Si l'un des deux manque, le workflow
+échoue avec un message explicite plutôt que de publier dans le vide.
 
 ## Limites
 
