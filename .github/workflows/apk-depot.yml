@@ -1,19 +1,18 @@
 name: Dépôt APK
 
-# Publie l'APK d'une release GitHub dans le dépôt de l'application.
-# Déclenché à la publication d'une release, ou à la main (onglet Actions).
+# Republie à la main l'APK d'une release existante dans le dépôt.
+# Le build Android (`.github/workflows/android.yml`) pousse déjà l'APK à chaque
+# livraison : ce workflow ne sert qu'aux rattrapages.
 #
 # Secrets/variables du dépôt :
 #   secrets.APK_HUB_TOKEN  jeton d'envoi du serveur (X-Admin-Token)
 #   vars.APK_HUB_URL       adresse du serveur (ex. https://exemple.fr)
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag de la release à déposer"
+        description: "Tag de la release à republier"
         required: true
 
 permissions:

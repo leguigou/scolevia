@@ -53,10 +53,13 @@ l'index : le disque fait foi, l'index JSON n'est qu'un complément.
 
 ## Dépôt automatique depuis GitHub
 
-`.github/workflows/apk-depot.yml` publie l'APK **à chaque release publiée** :
-le workflow télécharge l'`.apk` de la release, en déduit la version du tag
-(`v0.2.0` → `0.2.0`, code `200`) et l'envoie au dépôt. Relançable à la main
-(onglet Actions → *Dépôt APK* → *Run workflow* → saisir le tag).
+Deux chemins, sans doublon :
+
+- `.github/workflows/android.yml` (le build) compile l'APK, **l'envoie au
+  dépôt** puis crée la release GitHub. C'est le chemin normal.
+- `.github/workflows/apk-depot.yml` (manuel) republie l'APK d'une release
+  existante : Actions → *Dépôt APK* → *Run workflow* → saisir le tag. Utile si
+  un envoi a échoué ou si la release a été faite à la main.
 
 Configuration, une seule fois, sur le dépôt :
 
