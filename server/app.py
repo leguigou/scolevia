@@ -80,6 +80,9 @@ SITE_TYPES = {
     ".gif": "image/gif",
     ".ico": "image/x-icon",
     ".woff2": "font/woff2",
+    ".woff": "font/woff",
+    ".ttf": "font/ttf",
+    ".otf": "font/otf",
     ".webmanifest": "application/manifest+json",
 }
 
