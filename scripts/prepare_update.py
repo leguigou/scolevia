@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 
 PACKAGE = "com.scolevia.app"
-DEFAULT_BASE = "https://scoleria.deloffre.fr/apk/"
+DEFAULT_BASE = "https://scolevia.deloffre.fr/apk/"
 MAX_APK_BYTES = 200 * 1024 * 1024
 
 

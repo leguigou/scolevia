@@ -1,0 +1,112 @@
+name: Android Scolévia
+
+on:
+  pull_request:
+    paths: ['app/**', 'gradle/**', '*.gradle.kts', '.github/workflows/android.yml']
+  push:
+    branches: [main]
+    paths: ['app/**', 'gradle/**', '*.gradle.kts', '.github/workflows/android.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Installer le SDK Android
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - name: Charger la clé du canal de test
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          KEYSTORE: ${{ secrets.SCOLEVIA_DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          test -n "$KEYSTORE" || { echo "::error::Secret SCOLEVIA_DEBUG_KEYSTORE_BASE64 absent."; exit 1; }
+          umask 077
+          printf '%s' "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/scolevia-debug.keystore"
+          echo "SCOLEVIA_DEBUG_KEYSTORE=$RUNNER_TEMP/scolevia-debug.keystore" >> "$GITHUB_ENV"
+      - name: Compiler et vérifier
+        run: ./gradlew --no-daemon :app:assembleDebug :app:lintDebug
+      - name: Vérifier la signature
+        run: |
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scolevia-android
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  publish:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: compile
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: scolevia-android
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Installer les outils Android
+        run: sdkmanager "build-tools;35.0.0"
+      - name: Publier l’APK et vérifier le dépôt
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK_HUB_TOKEN: ${{ secrets.APK_HUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$APK_HUB_TOKEN" || { echo "::error::Secret APK_HUB_TOKEN absent."; exit 1; }
+          HUB=https://scolevia.deloffre.fr
+          curl -fsS --max-time 20 "$HUB/health" | jq -e '.status == "ok"'
+          BADGING=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging app-debug.apk | sed -n '1p')
+          CODE=$(sed -nE "s/.*versionCode='([0-9]+)'.*/\1/p" <<< "$BADGING")
+          VERSION=$(sed -nE "s/.*versionName='([0-9]+\.[0-9]+\.[0-9]+)'.*/\1/p" <<< "$BADGING")
+          test -n "$CODE" && test -n "$VERSION"
+          TAG="v$VERSION"
+          NAME="Scolevia-$VERSION.apk"
+          mv app-debug.apk "$NAME"
+          SHA=$(sha256sum "$NAME" | cut -d' ' -f1)
+          SIZE=$(stat -c '%s' "$NAME")
+          URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$NAME"
+          jq -n --argjson versionCode "$CODE" --arg versionName "$VERSION" --arg apkUrl "$URL" \
+            --arg sha256 "$SHA" --argjson sizeBytes "$SIZE" \
+            '{versionCode,versionName,apkUrl,sha256,sizeBytes}' > version.json
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+              | jq -e --arg name "$NAME" --arg hash "sha256:$SHA" '.assets | any(.name == $name and .digest == $hash)' \
+              || { echo "::error::Cette version existe déjà. Incrémenter versionCode et versionName."; exit 1; }
+          fi
+          curl -fsS --connect-timeout 15 --max-time 300 --retry 2 -X POST --data-binary @"$NAME" \
+            -H "X-Admin-Token: $APK_HUB_TOKEN" -H "X-Filename: $NAME" \
+            -H "X-Version: $VERSION ($CODE)" -H "X-Note: $TAG · GitHub Actions" "$HUB/apk/upload"
+          curl -fsS --max-time 30 "$HUB/apk/latest.json" \
+            | jq -e --argjson code "$CODE" --arg hash "$SHA" '.versionCode == $code and .sha256 == $hash'
+          curl -fsS --max-time 300 "$HUB/apk/latest.apk" -o depot.apk
+          echo "$SHA  depot.apk" | sha256sum --check
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" "$NAME" version.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Scolévia $VERSION" --notes "APK Android compilé et vérifié par GitHub Actions." --latest
+          fi
