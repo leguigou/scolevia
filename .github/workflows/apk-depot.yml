@@ -38,6 +38,13 @@ jobs:
           if [ -z "$TOKEN" ]; then echo "::error::Secret APK_HUB_TOKEN absent."; exit 1; fi
           echo "Serveur : $HUB"
 
+      # Récupère les sources du tag : versionCode/versionName y sont lus pour
+      # étiqueter l'APK exactement comme l'appli le verra.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.event.release.tag_name }}
+          fetch-depth: 1
+
       - name: Récupérer l'APK de la release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,11 +67,21 @@ jobs:
           FILE="$(find out -maxdepth 1 -name '*.apk' | head -1)"
           [ -n "$FILE" ] || { echo "::error::Aucun .apk dans la release $TAG."; exit 1; }
 
-          # v0.2.0 -> versionName 0.2.0, versionCode 200 (major*10000+minor*100+patch)
-          VERSION="${TAG#v}"
-          IFS=. read -r MAJ MIN PAT <<< "$VERSION"
-          MAJ="${MAJ:-0}"; MIN="${MIN:-0}"; PAT="${PAT:-0}"
-          CODE=$(( 10#$MAJ * 10000 + 10#$MIN * 100 + 10#$PAT ))
+          # 1) source de vérité : app/build.gradle.kts du tag
+          VERSION=""; CODE=""
+          GRADLE="app/build.gradle.kts"
+          if [ -f "$GRADLE" ]; then
+            VERSION="$(grep -oE 'versionName[[:space:]]*=[[:space:]]*"[^"]+"' "$GRADLE" | head -1 | grep -oE '"[^"]+"' | tr -d '"')"
+            CODE="$(grep -oE 'versionCode[[:space:]]*=[[:space:]]*[0-9]+' "$GRADLE" | head -1 | grep -oE '[0-9]+$')"
+          fi
+          # 2) sinon, déduit du tag : v0.2.0 -> 0.2.0 / 200 (major*10000+minor*100+patch)
+          if [ -z "$VERSION" ]; then
+            VERSION="${TAG#v}"
+            IFS=. read -r MAJ MIN PAT <<< "$VERSION"
+            MAJ="${MAJ:-0}"; MIN="${MIN:-0}"; PAT="${PAT:-0}"
+            CODE=$(( 10#$MAJ * 10000 + 10#$MIN * 100 + 10#$PAT ))
+          fi
+          [ -n "$CODE" ] || CODE=0
 
           NAME="scolevia-${VERSION}.apk"
           echo "Envoi de $NAME (version $VERSION, code $CODE)"
@@ -75,4 +92,4 @@ jobs:
             -H "X-Note: ${TAG} · release GitHub" \
             "${HUB}/apk/upload"
           echo
-          echo "### $NAME déposé — $HUB/apk/" >> "$GITHUB_STEP_SUMMARY"
+          echo "### $NAME déposé (version $VERSION, code $CODE)" >> "$GITHUB_STEP_SUMMARY"
