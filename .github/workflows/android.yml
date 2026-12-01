@@ -91,14 +91,22 @@ jobs:
           SHA=$(sha256sum "$NAME" | cut -d' ' -f1)
           SIZE=$(stat -c '%s' "$NAME")
           URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$NAME"
-          jq -n --argjson versionCode "$CODE" --arg versionName "$VERSION" --arg apkUrl "$URL" +            --arg sha256 "$SHA" --argjson sizeBytes "$SIZE" +            '{versionCode,versionName,apkUrl,sha256,sizeBytes}' > version.json
+          jq -n --argjson versionCode "$CODE" --arg versionName "$VERSION" --arg apkUrl "$URL" \
+            --arg sha256 "$SHA" --argjson sizeBytes "$SIZE" \
+            '{versionCode,versionName,apkUrl,sha256,sizeBytes}' > version.json
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets +              | jq -e --arg name "$NAME" --arg hash "sha256:$SHA" '.assets | any(.name == $name and .digest == $hash)' +              || { echo "::error::Cette version existe déjà. Incrémenter versionCode et versionName."; exit 1; }
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+              | jq -e --arg name "$NAME" --arg hash "sha256:$SHA" '.assets | any(.name == $name and .digest == $hash)' \
+              || { echo "::error::Cette version existe déjà. Incrémenter versionCode et versionName."; exit 1; }
           fi
-          curl -fsS --connect-timeout 15 --max-time 300 --retry 2 -X POST --data-binary @"$NAME" +            -H "X-Admin-Token: $APK_HUB_TOKEN" -H "X-Filename: $NAME" +            -H "X-Version: $VERSION ($CODE)" -H "X-Note: $TAG · GitHub Actions" "$HUB/apk/upload"
-          curl -fsS --max-time 30 "$HUB/apk/latest.json" +            | jq -e --argjson code "$CODE" --arg hash "$SHA" '.versionCode == $code and .sha256 == $hash'
+          curl -fsS --connect-timeout 15 --max-time 300 --retry 2 -X POST --data-binary @"$NAME" \
+            -H "X-Admin-Token: $APK_HUB_TOKEN" -H "X-Filename: $NAME" \
+            -H "X-Version: $VERSION ($CODE)" -H "X-Note: $TAG · GitHub Actions" "$HUB/apk/upload"
+          curl -fsS --max-time 30 "$HUB/apk/latest.json" \
+            | jq -e --argjson code "$CODE" --arg hash "$SHA" '.versionCode == $code and .sha256 == $hash'
           curl -fsS --max-time 300 "$HUB/apk/latest.apk" -o depot.apk
           echo "$SHA  depot.apk" | sha256sum --check
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$TAG" "$NAME" version.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" +              --title "Scolévia $VERSION" --notes "APK Android compilé et vérifié par GitHub Actions." --latest
+            gh release create "$TAG" "$NAME" version.json --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+              --title "Scolévia $VERSION" --notes "APK Android compilé et vérifié par GitHub Actions." --latest
           fi
