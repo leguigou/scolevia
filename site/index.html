@@ -34,6 +34,7 @@
   header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:22px 0}
   .logo{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.01em;text-decoration:none}
   .logo svg{width:34px;height:34px;border-radius:10px;display:block}
+  header nav{display:flex;gap:18px}
   header nav a{font-size:14px;color:var(--muted);text-decoration:none}
   header nav a:hover{color:var(--txt)}
 
@@ -60,7 +61,8 @@
   .sub{color:var(--muted);text-align:center;margin:0 auto 28px;max-width:520px;font-size:15px}
 
   .grid{display:grid;gap:14px;grid-template-columns:1fr}
-  @media(min-width:720px){.grid{grid-template-columns:repeat(3,1fr)}}
+  @media(min-width:720px){.grid{grid-template-columns:repeat(3,1fr)}
+    .grid.two{grid-template-columns:repeat(2,1fr)}}
   .card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px}
   .card .ico{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;
     background:rgba(91,124,255,.12);border:1px solid rgba(91,124,255,.2);margin-bottom:14px}
@@ -103,7 +105,7 @@
       </svg>
       Scolévia
     </a>
-    <nav><a href="#installer">Installer</a></nav>
+    <nav><a href="#donnees">Données</a><a href="#installer">Installer</a></nav>
   </header>
 
   <main>
@@ -154,11 +156,47 @@
       </div>
     </section>
 
+    <section id="donnees">
+      <h2>Vos données restent entre vous et l'établissement</h2>
+      <p class="sub">Pas de serveur Scolévia entre les deux, rien d'enregistré ailleurs pour des raisons de sécurité et de confidentialité.</p>
+      <div class="grid two">
+        <div class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg></div>
+          <h3>Connexion directe, en HTTPS</h3>
+          <p>Le téléphone parle directement au serveur PRONOTE de l'école. Aucun intermédiaire, aucun passage par nos machines.</p>
+        </div>
+        <div class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20 6 9 17l-5-5"/></svg></div>
+          <h3>Aucun identifiant conservé</h3>
+          <p>Identifiant et mot de passe servent à ouvrir la session, puis sont oubliés. Ni écrits sur le téléphone, ni transmis ailleurs.</p>
+        </div>
+        <div class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/></svg></div>
+          <h3>Notes et devoirs chez vous</h3>
+          <p>Notes, emploi du temps, devoirs et messages restent dans l'appli, le temps de la consultation. Aucune copie sur un serveur tiers.</p>
+        </div>
+        <div class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><path d="M12 16h.01"/></svg></div>
+          <h3>Pas de traqueur</h3>
+          <p>Pas de mesure d'audience, pas de rapport de plantage, pas de sauvegarde automatique vers le cloud.</p>
+        </div>
+      </div>
+      <p class="note">
+        La seule connexion sortante en plus de l'école est la <strong>vérification
+        des mises à jour</strong> : l'appli demande quelle est la dernière version
+        publiée, sans envoyer aucune donnée personnelle.
+      </p>
+    </section>
+
     <section id="installer">
       <h2>Installation</h2>
       <p class="sub">Trois étapes, deux minutes, pas de compte à créer.</p>
       <ol class="steps">
-        <li><b>Télécharge l'APK</b>Le fichier se récupère depuis le dépôt, avec le code d'accès fourni.</li>
+        <li><b>Télécharge l'APK</b>Le fichier se récupère depuis le dépôt, en un tap.</li>
         <li><b>Autorise l'installation</b>Android demande de confirmer : c'est normal hors Play Store.</li>
         <li><b>Connecte ton compte</b>Les identifiants PRONOTE de l'établissement, rien de plus.</li>
       </ol>
