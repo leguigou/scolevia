@@ -1,0 +1,47 @@
+services:
+  scolevia:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: scolevia:1.0
+    pull_policy: build
+    restart: unless-stopped
+    environment:
+      - APP_NAME=Scolévia
+      - BASE_URL=https://scolevia.deloffre.fr
+      - DATA_DIR=/data
+      - PORT=8080
+      - SITE_DIR=/site
+      - ADMIN_TOKEN=${ADMIN_TOKEN}
+      - APK_CODE=${APK_CODE}
+      - APK_COOKIE=scolevia
+      - TZ=Europe/Paris
+    volumes:
+      - scolevia_data:/data
+    expose:
+      - "8080"
+    mem_limit: 128m
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=dokploy-network
+      - traefik.http.routers.scolevia-web.rule=Host(`scolevia.deloffre.fr`)
+      - traefik.http.routers.scolevia-web.entrypoints=web
+      - traefik.http.routers.scolevia-web.middlewares=redirect-to-https@file
+      - traefik.http.routers.scolevia-web.service=scolevia-web
+      - traefik.http.services.scolevia-web.loadbalancer.server.port=8080
+      - traefik.http.routers.scolevia-websecure.rule=Host(`scolevia.deloffre.fr`)
+      - traefik.http.routers.scolevia-websecure.entrypoints=websecure
+      - traefik.http.routers.scolevia-websecure.service=scolevia-websecure
+      - traefik.http.routers.scolevia-websecure.tls.certresolver=letsencrypt
+      - traefik.http.services.scolevia-websecure.loadbalancer.server.port=8080
+    networks:
+      - dokploy-network
+      - default
+
+volumes:
+  scolevia_data:
+    name: scolevia_data
+
+networks:
+  dokploy-network:
+    external: true

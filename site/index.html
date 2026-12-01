@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Scolévia — PRONOTE dans une appli Android</title>
+<meta name="description" content="Scolévia : notes, emploi du temps, devoirs et messages PRONOTE, consultés depuis une appli Android simple, pour les parents et les élèves.">
+<meta name="theme-color" content="#0b0d12">
+<meta property="og:title" content="Scolévia">
+<meta property="og:description" content="PRONOTE dans une appli Android simple, pour les parents et les élèves.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://scolevia.deloffre.fr/">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%235b7cff'/%3E%3Cstop offset='1' stop-color='%238a5cff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M42 22c-2.6-3-6.2-4.6-10.4-4.6-5.6 0-9.6 2.9-9.6 7.2 0 4 2.9 6 9.2 7.4 5.7 1.3 7.7 2.3 7.7 4.6 0 2.4-2.4 4-6.2 4-3.8 0-7-1.6-9.4-4.4l-3.6 4.2C23.2 44.6 27.6 46.6 33 46.6c6.2 0 10.6-3.1 10.6-7.8 0-4.2-2.8-6.3-9.4-7.7-5.5-1.2-7.4-2.2-7.4-4.3 0-2.2 2.2-3.6 5.8-3.6 3.4 0 6.2 1.3 8.2 3.6l3.2-3.8z' fill='white'/%3E%3C/svg%3E">
+<style>
+  :root{
+    --bg:#0b0d12; --card:#141821; --line:#222836; --txt:#e8ebf2; --muted:#9aa3b7; --dim:#7f8899;
+    --a:#5b7cff; --b:#8a5cff; --grad:linear-gradient(135deg,#5b7cff,#8a5cff);
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--txt);
+    font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    -webkit-font-smoothing:antialiased; overflow-x:hidden;
+  }
+  .glow{position:fixed;inset:-20% -10% auto -10%;height:70vh;pointer-events:none;z-index:0;
+    background:
+      radial-gradient(600px 320px at 20% 0%, rgba(91,124,255,.28), transparent 70%),
+      radial-gradient(520px 300px at 85% 10%, rgba(138,92,255,.22), transparent 70%);
+    filter:blur(6px)}
+  .wrap{position:relative;z-index:1;width:100%;max-width:1000px;margin:0 auto;padding:0 20px}
+  a{color:inherit}
+
+  header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:22px 0}
+  .logo{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:-.01em;text-decoration:none}
+  .logo svg{width:34px;height:34px;border-radius:10px;display:block}
+  header nav a{font-size:14px;color:var(--muted);text-decoration:none}
+  header nav a:hover{color:var(--txt)}
+
+  .hero{padding:28px 0 8px;text-align:center}
+  .badge{display:inline-flex;align-items:center;gap:8px;font-size:12px;letter-spacing:.06em;
+    text-transform:uppercase;color:#a9b3c9;background:rgba(91,124,255,.1);
+    border:1px solid rgba(91,124,255,.25);border-radius:999px;padding:7px 14px;margin-bottom:22px}
+  .badge i{width:7px;height:7px;border-radius:50%;background:var(--grad);display:block}
+  h1{font-size:clamp(34px,9vw,58px);line-height:1.05;letter-spacing:-.03em;margin:0 0 16px;text-wrap:balance}
+  h1 em{font-style:normal;background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .lead{color:var(--muted);font-size:clamp(16px,4.2vw,19px);max-width:560px;margin:0 auto 30px;text-wrap:pretty}
+
+  .cta{display:flex;flex-direction:column;gap:10px;align-items:center}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;width:100%;max-width:340px;
+    padding:17px 26px;border-radius:999px;background:var(--grad);color:#fff;font-weight:650;
+    font-size:16px;text-decoration:none;box-shadow:0 16px 40px -12px rgba(91,124,255,.7);
+    transition:transform .12s,filter .12s}
+  .btn:hover{filter:brightness(1.08)} .btn:active{transform:scale(.985)}
+  .btn svg{width:18px;height:18px}
+  .under{margin:14px 0 0;font-size:13px;color:var(--dim)}
+
+  section{padding:56px 0 0}
+  h2{font-size:clamp(20px,5vw,26px);letter-spacing:-.02em;margin:0 0 6px;text-align:center}
+  .sub{color:var(--muted);text-align:center;margin:0 auto 28px;max-width:520px;font-size:15px}
+
+  .grid{display:grid;gap:14px;grid-template-columns:1fr}
+  @media(min-width:720px){.grid{grid-template-columns:repeat(3,1fr)}}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:22px}
+  .card .ico{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;
+    background:rgba(91,124,255,.12);border:1px solid rgba(91,124,255,.2);margin-bottom:14px}
+  .card .ico svg{width:19px;height:19px;stroke:#a9b3ff;fill:none;stroke-width:1.7;
+    stroke-linecap:round;stroke-linejoin:round}
+  .card h3{margin:0 0 6px;font-size:16px;letter-spacing:-.01em}
+  .card p{margin:0;color:var(--muted);font-size:14px}
+
+  ol.steps{list-style:none;margin:0;padding:0;display:grid;gap:12px;counter-reset:s}
+  @media(min-width:720px){ol.steps{grid-template-columns:repeat(3,1fr)}}
+  ol.steps li{counter-increment:s;background:var(--card);border:1px solid var(--line);
+    border-radius:18px;padding:20px 20px 20px 58px;position:relative;font-size:14px;color:var(--muted)}
+  ol.steps li::before{content:counter(s);position:absolute;left:18px;top:18px;width:26px;height:26px;
+    border-radius:9px;background:var(--grad);color:#fff;font-weight:700;font-size:13px;
+    display:grid;place-items:center}
+  ol.steps b{color:var(--txt);display:block;margin-bottom:3px;font-size:15px}
+
+  .note{background:rgba(20,24,33,.92);border:1px solid var(--line);border-radius:18px;
+    padding:18px 20px;font-size:13px;color:var(--muted);margin-top:28px}
+  .note strong{color:var(--txt)}
+
+  footer{margin-top:64px;padding:26px 0 40px;border-top:1px solid var(--line);
+    display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;font-size:13px;color:var(--dim)}
+  footer a{color:var(--dim);text-decoration:none}
+  footer a:hover{color:var(--muted);text-decoration:underline}
+</style>
+</head>
+<body>
+<div class="glow" aria-hidden="true"></div>
+<div class="wrap">
+
+  <header>
+    <a class="logo" href="/">
+      <svg viewBox="0 0 64 64" aria-hidden="true">
+        <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#5b7cff"/><stop offset="1" stop-color="#8a5cff"/>
+        </linearGradient></defs>
+        <rect width="64" height="64" rx="16" fill="url(#lg)"/>
+        <path d="M42 22c-2.6-3-6.2-4.6-10.4-4.6-5.6 0-9.6 2.9-9.6 7.2 0 4 2.9 6 9.2 7.4 5.7 1.3 7.7 2.3 7.7 4.6 0 2.4-2.4 4-6.2 4-3.8 0-7-1.6-9.4-4.4l-3.6 4.2C23.2 44.6 27.6 46.6 33 46.6c6.2 0 10.6-3.1 10.6-7.8 0-4.2-2.8-6.3-9.4-7.7-5.5-1.2-7.4-2.2-7.4-4.3 0-2.2 2.2-3.6 5.8-3.6 3.4 0 6.2 1.3 8.2 3.6l3.2-3.8z" fill="#fff"/>
+      </svg>
+      Scolévia
+    </a>
+    <nav><a href="#installer">Installer</a></nav>
+  </header>
+
+  <main>
+    <div class="hero">
+      <span class="badge"><i></i>Android · version de test</span>
+      <h1>PRONOTE dans une appli,<br><em>pas dans un navigateur.</em></h1>
+      <p class="lead">
+        Notes et moyennes, emploi du temps, devoirs, messages : Scolévia reprend
+        l'essentiel de PRONOTE dans une interface pensée pour le téléphone,
+        pour les parents comme pour les élèves.
+      </p>
+      <div class="cta">
+        <a class="btn" href="/apk/">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12"/><path d="m7 12 5 5 5-5"/><path d="M5 21h14"/>
+          </svg>
+          Télécharger l'APK
+        </a>
+        <p class="under">Android 8 ou plus · installation directe, hors Play Store</p>
+      </div>
+    </div>
+
+    <section>
+      <h2>Ce qu'on y fait</h2>
+      <p class="sub">Le quotidien scolaire, sans se battre avec le site.</p>
+      <div class="grid">
+        <div class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 15v-4"/><path d="M13 15V8"/>
+            <path d="M18 15v-6"/></svg></div>
+          <h3>Notes et moyennes</h3>
+          <p>Les dernières notes dès qu'elles tombent, et les moyennes par matière.</p>
+        </div>
+        <div class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4"/><path d="M16 3v4"/>
+            <path d="M3 11h18"/></svg></div>
+          <h3>Emploi du temps</h3>
+          <p>La semaine en cours, les cours annulés et les changements de salle.</p>
+        </div>
+        <div class="card">
+          <div class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z"/></svg></div>
+          <h3>Devoirs et messages</h3>
+          <p>Le travail à faire et les messages de l'établissement, au même endroit.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="installer">
+      <h2>Installation</h2>
+      <p class="sub">Trois étapes, deux minutes, pas de compte à créer.</p>
+      <ol class="steps">
+        <li><b>Télécharge l'APK</b>Le fichier se récupère depuis le dépôt, avec le code d'accès fourni.</li>
+        <li><b>Autorise l'installation</b>Android demande de confirmer : c'est normal hors Play Store.</li>
+        <li><b>Connecte ton compte</b>Les identifiants PRONOTE de l'établissement, rien de plus.</li>
+      </ol>
+      <p class="note">
+        <strong>Application non officielle.</strong> Scolévia n'est ni éditée ni
+        approuvée par Index Éducation ; PRONOTE est une marque de son éditeur.
+        L'appli se contente de lire les données auxquelles ton compte a déjà accès.
+      </p>
+    </section>
+  </main>
+
+  <footer>
+    <span>© <span id="y">2026</span> Scolévia</span>
+    <span><a href="/apk/">Dépôt d'APK</a> · <a href="mailto:contact@deloffre.fr">Contact</a></span>
+  </footer>
+</div>
+<script>document.getElementById('y').textContent=new Date().getFullYear()</script>
+</body>
+</html>
