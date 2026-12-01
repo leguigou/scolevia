@@ -2,10 +2,10 @@ name: Android Scolévia
 
 on:
   pull_request:
-    paths: ['app/**', 'gradle/**', '*.gradle.kts', '.github/workflows/android.yml']
+    paths: ['app/**', 'gradle/**', 'gradlew', 'gradle.properties', '*.gradle.kts', '.github/workflows/android.yml']
   push:
     branches: [main]
-    paths: ['app/**', 'gradle/**', '*.gradle.kts', '.github/workflows/android.yml']
+    paths: ['app/**', 'gradle/**', 'gradlew', 'gradle.properties', '*.gradle.kts']
   workflow_dispatch:
 
 permissions:
@@ -93,7 +93,10 @@ jobs:
           URL="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$NAME"
           jq -n --argjson versionCode "$CODE" --arg versionName "$VERSION" --arg apkUrl "$URL" \
             --arg sha256 "$SHA" --argjson sizeBytes "$SIZE" \
-            '{versionCode,versionName,apkUrl,sha256,sizeBytes}' > version.json
+            '{versionCode: $versionCode, versionName: $versionName, apkUrl: $apkUrl, sha256: $sha256, sizeBytes: $sizeBytes}' > version.json
+          jq -e --argjson code "$CODE" --arg version "$VERSION" --arg url "$URL" \
+            --arg hash "$SHA" --argjson size "$SIZE" \
+            '.versionCode == $code and .versionName == $version and .apkUrl == $url and .sha256 == $hash and .sizeBytes == $size' version.json
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
               | jq -e --arg name "$NAME" --arg hash "sha256:$SHA" '.assets | any(.name == $name and .digest == $hash)' \
