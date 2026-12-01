@@ -8,11 +8,15 @@ Servir les fichiers suivants sur le même site HTTPS.
 
 | Adresse | Contenu |
 | --- | --- |
-| `https://scoleria.deloffre.fr/apk/` | Page de téléchargement |
-| `https://scoleria.deloffre.fr/apk/latest.json` | Manifeste de la dernière version |
-| `https://scoleria.deloffre.fr/apk/Scolevia-<version>.apk` | APK signé et versionné |
+| `https://scolevia.deloffre.fr/apk/` | Page de téléchargement |
+| `https://scolevia.deloffre.fr/apk/latest.json` | Manifeste de la dernière version |
+| `https://scolevia.deloffre.fr/apk/Scolevia-<version>.apk` | APK signé et versionné |
 
 Le manifeste suit le format de KinWaypoint. `versionCode` est le numéro de build entier, `versionName` la version affichée, `apkUrl` le fichier HTTPS et `sha256` son empreinte en hexadécimal. `sizeBytes` est informatif. Servir le manifeste avec un cache court ou `Cache-Control: no-cache` et les APK avec le type `application/vnd.android.package-archive`. Publier l’APK en premier et `latest.json` en dernier.
+
+## Publication GitHub Actions
+
+Le workflow Android Scolévia compile et vérifie le projet dans les PR. Sur main, il signe l’APK de test avec SCOLEVIA_DEBUG_KEYSTORE_BASE64, lit les numéros dans l’APK, puis le dépose avec APK_HUB_TOKEN. Avant la publication GitHub, il contrôle le manifeste public et l’empreinte du fichier téléchargé depuis le serveur.
 
 ## Préparer une publication
 

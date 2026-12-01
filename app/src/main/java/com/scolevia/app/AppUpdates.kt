@@ -31,7 +31,7 @@ internal data class AvailableUpdate(
 )
 
 internal enum class UpdateSource(val nameForDisplay: String, val url: HttpUrl) {
-    Depot("Dépôt Scolévia", "https://scoleria.deloffre.fr/apk/latest.json".toHttpUrl()),
+    Depot("Dépôt Scolévia", "https://scolevia.deloffre.fr/apk/latest.json".toHttpUrl()),
     GitHub("GitHub", "https://github.com/leguigou/scolevia/releases/latest/download/version.json".toHttpUrl()),
 }
 

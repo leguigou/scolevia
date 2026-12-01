@@ -1,0 +1,209 @@
+package com.scolevia.app
+
+import android.text.Html
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONObject
+import java.io.IOException
+import java.time.LocalDate
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
+import java.util.Locale
+
+class PronoteConnector : SchoolConnector {
+    private val lock = Mutex()
+    private var active: PronoteSession? = null
+
+    override suspend fun demo(role: Role) = signIn(
+        role, "https://demo.index-education.net/pronote/", "demonstration", "pronotevs", "",
+    )
+
+    override suspend fun signIn(role: Role, url: String, username: String, password: String, accountPin: String) = run {
+        active = null
+        val session = PronoteSession(address(url, role), role)
+        session.signIn(username, password, accountPin)
+        connected(session)
+    }
+
+    override suspend fun pair(role: Role, qr: String, pin: String, accountPin: String, deviceId: String) = run {
+        active = null
+        val ticket = try { JSONObject(qr) } catch (_: Exception) { throw ConnectionIssue("qr") }
+        val login = ticket.optString("login")
+        val token = ticket.optString("jeton")
+        if (!HexBlocks.matches(login) || !HexBlocks.matches(token) || ticket.optString("url").isBlank()) {
+            throw ConnectionIssue("qr")
+        }
+        if (!pin.matches(Regex("[0-9]{4}"))) throw ConnectionIssue("pin")
+        val page = address(ticket.getString("url"), role, mobile = true)
+        val cipher = PronoteCrypto(key = digest("MD5", pin.toByteArray()))
+        val (username, password) = try {
+            cipher.decrypt(login.unhex()).decodeToString(throwOnInvalidSequence = true) to
+                cipher.decrypt(token.unhex()).decodeToString(throwOnInvalidSequence = true)
+        } catch (_: Exception) {
+            throw ConnectionIssue("pin")
+        }
+        val session = PronoteSession(page, role)
+        val auth = session.signIn(username, password, accountPin, deviceId, mobile = 1)
+        val security = session.call("PageInfosPerso", tab = 49, child = session.resources.first()).optJSONObject("securisation")
+        val savedToken = auth.optString("jetonConnexionAppliMobile")
+        if ((security?.optInt("mode") ?: 0) != 0 && savedToken.isNotBlank()) {
+            val paired = PronoteSession(page, role)
+            paired.signIn(username, savedToken, accountPin, deviceId, mobile = 2, priorBrowser = session.browserId)
+            connected(paired)
+        } else {
+            connected(session)
+        }
+    }
+
+    override suspend fun read(section: Section, childId: String, period: String?): SchoolContent = run {
+        val session = active ?: throw ConnectionIssue("expired")
+        val child = session.resources.firstOrNull { it.optString("N") == childId } ?: throw ConnectionIssue("child")
+        val today = LocalDate.now()
+        when (section) {
+            Section.Grades -> grades(session, child, period, today)
+            Section.Homework -> homework(session, child, today)
+            Section.Schedule -> schedule(session, child, today)
+            Section.Home -> error("The dashboard reads individual sections")
+        }
+    }
+
+    override suspend fun disconnect() = run { active = null }
+
+    private fun connected(session: PronoteSession): List<Learner> {
+        val learners = session.resources.map {
+            val group = it.optJSONObject("classeDEleve")
+            Learner(it.getString("N"), it.getString("L"), group?.optString("L").orEmpty(), it.wrapped("Etablissement").optString("L"))
+        }
+        active = session
+        return learners
+    }
+
+    private fun grades(session: PronoteSession, child: JSONObject, selected: String?, today: LocalDate): SchoolContent.Grades {
+        val raw = session.general.array("ListePeriodes").objects()
+        val periods = raw.map { Period(it.getString("N"), it.getString("L")) }
+        val tabs = child.array("listeOngletsPourPeriodes").objects()
+        val default = (tabs.firstOrNull { it.optInt("G") == 198 } ?: tabs.firstOrNull())
+            ?.wrapped("periodeParDefaut")?.optString("N")
+        val period = periods.firstOrNull { it.id == selected } ?: periods.firstOrNull { it.id == default }
+            ?: raw.indexOfFirst { item ->
+                val start = date(item.value("dateDebut"))
+                val end = date(item.value("dateFin"))
+                start != null && end != null && today in start..end
+            }.let(periods::getOrNull) ?: periods.firstOrNull()
+        if (period == null) return SchoolContent.Grades(periods, null, emptyList())
+        val payload = obj("Periode" to obj("N" to period.id, "L" to period.name))
+        val response = session.call("DernieresNotes", payload, 198, child)
+        val items = response.array("listeDevoirs").objects().mapNotNull { item ->
+            val day = date(item.value("date")) ?: return@mapNotNull null
+            Grade(day, item.wrapped("service").optString("L"), item.optString("commentaire"),
+                grade(item.value("note")), grade(item.value("bareme")))
+        }.sortedByDescending(Grade::date)
+        return SchoolContent.Grades(periods, period.id, items)
+    }
+
+    private fun homework(session: PronoteSession, child: JSONObject, today: LocalDate): SchoolContent.Agenda {
+        val end = today.plusDays(6)
+        val payload = obj("domaine" to obj("_T" to 8, "V" to "[${week(session, today)}..${week(session, end)}]"))
+        val response = session.call("PageCahierDeTexte", payload, 88, child)
+        val items = response.array("ListeTravauxAFaire").objects().mapNotNull { item ->
+            val day = date(item.value("PourLe"))?.takeIf { it in today..end } ?: return@mapNotNull null
+            AgendaEntry(day, item.wrapped("Matiere").optString("L"),
+                Html.fromHtml(item.value("descriptif"), Html.FROM_HTML_MODE_COMPACT).toString().trim(),
+                "", if (item.optBoolean("TAFFait")) "Fait" else "")
+        }.sortedBy(AgendaEntry::date)
+        return SchoolContent.Agenda(items)
+    }
+
+    private fun schedule(session: PronoteSession, child: JSONObject, today: LocalDate): SchoolContent.Agenda {
+        val end = today.plusDays(6)
+        val hours = session.general.array("ListeHeuresFin").objects()
+        val items = (week(session, today)..week(session, end)).flatMap { week ->
+            val payload = obj("ressource" to child, "Ressource" to child, "NumeroSemaine" to week, "numeroSemaine" to week,
+                "avecAbsencesEleve" to false, "avecConseilDeClasse" to true, "estEDTPermanence" to false,
+                "avecAbsencesRessource" to true, "avecDisponibilites" to true, "avecInfosPrefsGrille" to true)
+            session.call("PageEmploiDuTemps", payload, 16, child).array("ListeCours").objects()
+        }.mapNotNull { item ->
+            val start = item.value("DateDuCours")
+            val day = date(start)?.takeIf { it in today..end } ?: return@mapNotNull null
+            val contents = item.array("ListeContenus").objects()
+            val subject = contents.firstOrNull { it.optInt("G") == 16 }?.optString("L").orEmpty()
+                .ifBlank { item.optString("Statut").ifBlank { "Cours" } }
+            val room = contents.filter { it.optInt("G") == 17 }.joinToString(", ") { it.optString("L") }
+            val position = item.optInt("place") % (hours.size - 1).coerceAtLeast(1) + item.optInt("duree") - 1
+            val finish = time(item.value("DateDuCoursFin"))
+                ?: hours.firstOrNull { it.optInt("G") == position }?.let { time(it.optString("L")) }
+            val times = listOfNotNull(time(start), finish).joinToString(" – ") { it.format(TimeLabel) }
+            AgendaEntry(day, subject, room, times, if (item.optBoolean("estAnnule")) "Annulé" else "")
+        }.sortedWith(compareBy(AgendaEntry::date, AgendaEntry::time))
+        return SchoolContent.Agenda(items)
+    }
+
+    private fun week(session: PronoteSession, today: LocalDate): Int {
+        val start = date(session.general.value("PremierLundi")) ?: throw ConnectionIssue("unavailable")
+        return (ChronoUnit.DAYS.between(start, today) / 7 + 1).toInt().coerceAtLeast(1)
+    }
+
+    private suspend fun <T> run(block: () -> T): T = withContext(Dispatchers.IO) {
+        lock.withLock {
+            try {
+                block()
+            } catch (issue: ConnectionIssue) {
+                if (issue.code == "expired") active = null
+                throw issue
+            } catch (_: IOException) {
+                throw ConnectionIssue("network")
+            } catch (_: org.json.JSONException) {
+                throw ConnectionIssue("unavailable")
+            }
+        }
+    }
+
+    private fun address(raw: String, role: Role, mobile: Boolean = false): HttpUrl {
+        val value = raw.trim()
+        val url = value.toHttpUrlOrNull()
+        if (url == null || !url.isHttps || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+            value.any { it.isWhitespace() || it == '\\' }) throw ConnectionIssue("url")
+        val space = if (role == Role.Parent) "parent" else "eleve"
+        val name = url.pathSegments.last().lowercase(Locale.ROOT)
+        val builder = url.newBuilder().query(null).fragment(null)
+        if (name.removePrefix("mobile.") in setOf("parent.html", "eleve.html")) {
+            if (name.removePrefix("mobile.") != "$space.html") throw ConnectionIssue("wrong_role")
+            builder.removePathSegment(url.pathSegments.lastIndex)
+        } else {
+            if (mobile) throw ConnectionIssue("qr")
+            when {
+                name == "index.html" -> builder.removePathSegment(url.pathSegments.lastIndex)
+                url.encodedPath.trim('/') == "" -> builder.addPathSegment("pronote")
+                url.encodedPath.trimEnd('/').substringAfterLast('/') == "pronote" -> Unit
+                else -> throw ConnectionIssue("url")
+            }
+        }
+        builder.addPathSegment(if (mobile) "mobile.$space.html" else "$space.html")
+        if (mobile) builder.query("fd=1&bydlg=A6ABB224-12DD-4E31-AD3E-8A39A1C2C335&login=true")
+        return builder.build()
+    }
+
+    companion object {
+        private val HexBlocks = Regex("([a-fA-F0-9]{32})+")
+        private val DateParts = Regex("(\\d{1,2})/(\\d{1,2})/(\\d{2,4})")
+        private val TimeParts = Regex("(\\d{1,2})[:h](\\d{1,2})")
+        private val TimeLabel = DateTimeFormatter.ofPattern("HH:mm", Locale.FRANCE)
+        private val GradeLabels = listOf("Absent", "Dispensé", "Non noté", "Inapte", "Non rendu", "Absent (0)", "Non rendu (0)", "Félicitations")
+        private fun grade(raw: String): String =
+            if (raw.startsWith("|")) GradeLabels.getOrNull((raw.getOrNull(1)?.digitToIntOrNull() ?: 0) - 1) ?: raw else raw
+        private fun date(value: String): LocalDate? {
+            val (day, month, rawYear) = DateParts.find(value)?.destructured ?: return null
+            val year = if (rawYear.length == 2) 2000 + rawYear.toInt() else rawYear.toInt()
+            return runCatching { LocalDate.of(year, month.toInt(), day.toInt()) }.getOrNull()
+        }
+        private fun time(value: String): LocalTime? {
+            val (hour, minute) = TimeParts.find(value)?.destructured ?: return null
+            return runCatching { LocalTime.of(hour.toInt(), minute.toInt()) }.getOrNull()
+        }
+    }
+}

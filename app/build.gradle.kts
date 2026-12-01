@@ -2,7 +2,6 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
-    id("com.chaquo.python")
 }
 
 android {
@@ -14,9 +13,8 @@ android {
         applicationId = "com.scolevia.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.3.1"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86") }
+        versionCode = 400
+        versionName = "0.4.0"
     }
 
     compileOptions {
@@ -25,15 +23,11 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
-}
-
-chaquopy {
-    defaultConfig {
-        version = "3.11"
-        providers.environmentVariable("SCOLEVIA_BUILD_PYTHON").orNull?.let { buildPython(it) }
-        pip {
-            install("pronotepy==2.15.7")
-            install("pycryptodome==3.21.0")
+    signingConfigs {
+        getByName("debug") {
+            providers.environmentVariable("SCOLEVIA_DEBUG_KEYSTORE").orNull?.let {
+                storeFile = file(it)
+            }
         }
     }
 }

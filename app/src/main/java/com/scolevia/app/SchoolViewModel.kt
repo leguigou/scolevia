@@ -25,7 +25,7 @@ data class SchoolState(
 )
 
 class SchoolViewModel(private val application: Application) : AndroidViewModel(application) {
-    private val connector: SchoolConnector = PronoteConnector(application)
+    private val connector: SchoolConnector = PronoteConnector()
     private val mutableState = MutableStateFlow(SchoolState())
     val state = mutableState.asStateFlow()
 
