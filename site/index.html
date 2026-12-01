@@ -91,10 +91,9 @@
     letter-spacing:-.02em; margin:0 0 8px; text-wrap:balance}
   .sub{color:var(--muted); font-size:15px; max-width:48ch; margin:0; text-wrap:pretty}
 
-  /* Des lignes, pas une grille de cartes identiques. */
-  .rows{list-style:none; margin:0; padding:0}
-  .rows li{display:flex; gap:18px; padding:22px 0; border-top:1px solid var(--line)}
-  .rows li:first-child{border-top:0; padding-top:0}
+  /* Des lignes, pas une grille de cartes identiques : l'espacement sépare. */
+  .rows{list-style:none; margin:0; padding:0; display:grid; gap:26px}
+  .rows li{display:flex; gap:18px}
   .rows h3{margin:0 0 3px; font-weight:700; font-size:16px; line-height:1.4; letter-spacing:-.01em}
   .rows p{margin:0; color:var(--muted); font-size:14.5px}
   .ic{flex:none; width:24px; height:24px; margin-top:2px; color:var(--accent)}
@@ -103,17 +102,12 @@
 
   .panel{background:var(--surface); border:1px solid var(--line); border-radius:24px;
     padding:26px 24px}
-  .panel .rows li{padding:18px 0}
-  .panel .rows li:first-child{padding-top:0}
-  .panel .rows li:last-child{padding-bottom:0}
-  .panel-foot{margin:20px 0 0; padding-top:18px; border-top:1px solid var(--line);
+  .panel-foot{margin:24px 0 0; padding-top:20px; border-top:1px solid var(--line);
     font-size:13px; color:var(--muted)}
   .panel-foot strong{color:var(--text); font-weight:600}
 
-  .steps{list-style:none; margin:0; padding:0; counter-reset:s}
-  .steps li{counter-increment:s; display:flex; gap:18px; padding:20px 0;
-    border-top:1px solid var(--line)}
-  .steps li:first-child{border-top:0; padding-top:0}
+  .steps{list-style:none; margin:0; padding:0; counter-reset:s; display:grid; gap:22px}
+  .steps li{counter-increment:s; display:flex; gap:18px}
   .steps li::before{content:counter(s); flex:none; width:30px; height:30px; border-radius:10px;
     display:grid; place-items:center; font-weight:700; font-size:14px; line-height:1;
     color:var(--accent); background:var(--surface-2); border:1px solid var(--line)}

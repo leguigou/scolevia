@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "design-system-font",
+        "value": "*",
+        "files": [
+          "site/index.html"
+        ],
+        "createdAt": "2026-12-01T23:04:52.700Z",
+        "reason": "faux positif: le détecteur retire le mot 'plus' de 'Plus Jakarta Sans' (déclarée dans DESIGN.md et auto-hébergée dans site/fonts)"
+      }
+    ]
+  }
+}
