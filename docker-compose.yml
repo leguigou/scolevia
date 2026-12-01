@@ -13,7 +13,8 @@ services:
       - PORT=8080
       - SITE_DIR=/site
       - ADMIN_TOKEN=${ADMIN_TOKEN}
-      - APK_CODE=${APK_CODE}
+      - APK_PUBLIC=1
+      - APK_KEEP=4
       - APK_COOKIE=scolevia
       - TZ=Europe/Paris
     volumes:

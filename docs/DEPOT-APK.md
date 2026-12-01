@@ -3,28 +3,24 @@
 Chaque APK produit s'archive sur `https://scolevia.deloffre.fr/apk/`, du plus
 récent au plus ancien, avec sa version, sa taille et son empreinte SHA-256.
 
-## Accès
+## Accès et rétention
 
-L'accès se fait par un **code** saisi dans un champ unique, à définir dans
-`APK_CODE`. Une fois validé, le serveur dépose un cookie signé (HMAC, 30 jours,
-`HttpOnly`, `Secure`) : plus rien à retaper ensuite. `/apk/logout` l'efface.
+Le dépôt est **public** (`APK_PUBLIC=1`) : aucun code à saisir, la liste et les
+fichiers sont accessibles directement.
+
+Seuls les **4 derniers APK** sont conservés (`APK_KEEP=4`) : à chaque envoi, et
+au démarrage du serveur, les plus anciens sont supprimés du volume et de
+l'index. Le fichier servi par `latest.apk` n'est jamais supprimé, même s'il
+sort de la fenêtre des 4.
 
 ```bash
-# le code peut aussi passer en query, pratique pour un script
-curl "https://scolevia.deloffre.fr/apk/index.json?code=<code>"
+curl "https://scolevia.deloffre.fr/apk/index.json"
 ```
 
-Garde-fous :
-
-- **10 essais par 15 minutes et par adresse IP**. L'IP réelle est lue en **fin**
-  de chaîne `X-Forwarded-For` (celle que Traefik ajoute) : envoyer soi-même un
-  en-tête falsifié ne contourne donc pas le verrou.
-- **Fail-closed** : sans `APK_CODE`, le dépôt répond `503` « non configuré » au
-  lieu de retomber sur une valeur par défaut connue. Les routes publiques
-  `latest.json` / `latest.apk` restent servies pour ne pas casser les mises à
-  jour de l'appli.
-- Au démarrage, le serveur journalise l'état des variables critiques
-  (`OK` / `MANQUE` avec la conséquence), jamais leur valeur.
+Si tu veux refermer le dépôt : retirer `APK_PUBLIC`, définir `APK_CODE` et
+redéployer. Sans ni l'un ni l'autre, le dépôt répond `503` « non configuré »
+(fail-closed), tandis que `latest.json` / `latest.apk` restent servis pour ne pas
+casser les mises à jour de l'appli.
 
 ## Mise à jour depuis l'appli (routes publiques)
 
@@ -79,5 +75,5 @@ Sans ce secret, l'étape s'ignore et le build reste vert.
 ## Limites
 
 - 200 Mo maximum par fichier, extension `.apk` obligatoire
-- pas de suppression depuis l'interface : retirer le fichier du volume et son
-  entrée de `/data/apk.json`
+- rétention automatique : au-delà de `APK_KEEP` (4 par défaut ici), les APK les
+  plus anciens sont supprimés du volume et de `/data/apk.json`

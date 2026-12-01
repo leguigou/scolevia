@@ -16,7 +16,11 @@ Un seul service (une image, un conteneur) qui sert deux choses :
      POST /apk/upload    → dépôt (corps = fichier brut), en-tête X-Admin-Token
 
 Le dépôt est protégé par un code saisi une fois (cookie signé HMAC, 30 jours).
-Sans APK_CODE configuré, le dépôt répond 503 « non configuré » (fail-closed).
+Sans APK_CODE configuré, le dépôt répond 503 « non configuré » (fail-closed),
+sauf si APK_PUBLIC=1 : le dépôt est alors ouvert à tous, sans code.
+
+Seuls les APK_KEEP derniers APK sont conservés (0 = tout garder) ; le fichier
+servi par latest.apk n'est jamais supprimé.
 
 Aucune dépendance externe : uniquement la bibliothèque standard.
 """
@@ -43,6 +47,11 @@ SITE_DIR = os.environ.get("SITE_DIR", "/site")
 BASE_URL = os.environ.get("BASE_URL", "").rstrip("/")
 ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
 APK_CODE = os.environ.get("APK_CODE", "")
+# Dépôt ouvert à tous (pas de code à saisir). À activer explicitement : sans ça,
+# l'absence d'APK_CODE laisse le dépôt fermé (fail-closed).
+APK_PUBLIC = os.environ.get("APK_PUBLIC", "").strip().lower() in ("1", "true", "yes", "oui")
+# Nombre d'APK conservés (0 = pas de limite). Le dernier servi reste toujours.
+APK_KEEP = int(os.environ.get("APK_KEEP", "0") or 0)
 
 APK_DIR = os.path.join(DATA_DIR, "apk")
 APK_INDEX = os.path.join(DATA_DIR, "apk.json")
@@ -231,6 +240,39 @@ def latest_apk():
     return best
 
 
+def prune_apks():
+    """Ne garde que les APK_KEEP plus récents ; jamais celui de latest.apk."""
+    if APK_KEEP <= 0 or not os.path.isdir(APK_DIR):
+        return
+    items = load_apks()
+    if len(items) <= APK_KEEP:
+        return
+    best = latest_apk()
+    protected = best[2].get("file") if best else None
+    removed = []
+    for it in items[APK_KEEP:]:
+        name = it.get("file", "")
+        if not name or name == protected:
+            continue
+        try:
+            os.unlink(os.path.join(APK_DIR, name))
+            removed.append(name)
+        except OSError:
+            pass
+    if not removed:
+        return
+    with LOCK:
+        try:
+            with open(APK_INDEX, encoding="utf-8") as f:
+                meta = json.load(f)
+        except (OSError, ValueError):
+            meta = {}
+        for name in removed:
+            meta.pop(name, None)
+        save_json(APK_INDEX, meta)
+    print(f"{len(removed)} ancien(s) APK supprime(s), {APK_KEEP} conserve(s)", flush=True)
+
+
 def render_login(error=""):
     return page(f"""{brand()}
 <h1>Dépôt d'APK</h1>
@@ -265,11 +307,12 @@ def render_index(items):
     </li>""")
     body = rows and f'<ul class="list">{"".join(rows)}</ul>' or '<p class="empty">Aucun APK pour le moment.</p>'
     count = f"{len(items)} version" + ("s" if len(items) > 1 else "")
+    exit_link = "" if APK_PUBLIC else '<a href="/apk/logout">Se déconnecter</a>'
     return page(f"""{brand()}
 <h1>Dépôt d'APK</h1>
 <p class="sub">{count} — la plus récente en premier</p>
 {body}
-<div class="foot"><a href="/">← {html.escape(APP_NAME)}</a><a href="/apk/logout">Se déconnecter</a></div>""")
+<div class="foot"><a href="/">← {html.escape(APP_NAME)}</a>{exit_link}</div>""")
 
 
 def safe_name(raw):
@@ -348,6 +391,9 @@ class Handler(BaseHTTPRequestHandler):
         return hmac.compare_digest(signature, expected)
 
     def apk_authorized(self):
+        # Dépôt public : ouvert sans code (choix explicite via APK_PUBLIC).
+        if APK_PUBLIC:
+            return True
         # Fail-closed : sans code configuré, rien ne s'ouvre. Sans cette garde,
         # une requête « ?code= » vide validerait une comparaison vide/vide.
         if not APK_CODE:
@@ -554,6 +600,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def login(self):
         ip = self.client_ip()
+        if APK_PUBLIC:
+            # Dépôt ouvert : la page de connexion n'a plus de sens.
+            self.reply_html(303, "", {"Location": "/apk/"})
+            return
         if not APK_CODE:
             self.log_message("depot apk non configure (APK_CODE absent)")
             self.reply_html(200, render_login("Dépôt non configuré sur le serveur."))
@@ -663,6 +713,7 @@ class Handler(BaseHTTPRequestHandler):
             save_json(APK_INDEX, meta)
 
         self.log_message(f"apk depose: {name} ({length} o)")
+        prune_apks()
         self.reply(201, {"ok": True, "file": name, "url": f"{apk_base(self)}/apk/{name}", "sha256": entry["sha256"]})
 
 
@@ -682,11 +733,17 @@ def preflight():
     """État des variables critiques au démarrage (jamais de valeur affichée)."""
     checks = [
         ("ADMIN_TOKEN", ADMIN_TOKEN, "depot d'APK desactive, uploads refuses"),
-        ("APK_CODE", APK_CODE, "depot d'APK ferme, aucun code ne peut ouvrir"),
     ]
     for name, value, impact in checks:
         mark = "OK     " if value else "MANQUE "
         print(f"  {mark} {name:<14} {'' if value else '-> ' + impact}", flush=True)
+    if APK_PUBLIC:
+        print("  OK      acces          public (APK_PUBLIC), aucun code demande", flush=True)
+    else:
+        mark = "OK     " if APK_CODE else "MANQUE "
+        impact = "" if APK_CODE else "-> depot d'APK ferme, aucun code ne peut ouvrir"
+        print(f"  {mark} APK_CODE       {impact}", flush=True)
+    print(f"  rétention={APK_KEEP or 'illimitée'}", flush=True)
     print(f"  site={SITE_DIR} index={'oui' if os.path.isfile(os.path.join(SITE_DIR, 'index.html')) else 'NON'}",
           flush=True)
 
@@ -694,4 +751,6 @@ def preflight():
 if __name__ == "__main__":
     print(f"{APP_NAME} sur :{PORT} | base={BASE_URL or '(déduite des requêtes)'} | data={DATA_DIR}", flush=True)
     preflight()
+    os.makedirs(APK_DIR, exist_ok=True)
+    prune_apks()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

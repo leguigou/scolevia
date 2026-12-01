@@ -8,9 +8,9 @@ dépôt d'APK** sur <https://scolevia.deloffre.fr> :
 | URL | Contenu |
 |---|---|
 | `/` | la landing page (fichiers de `site/`) |
-| `/apk/` | le dépôt d'APK (protégé par un code d'accès) |
-| `/apk/latest.json` | la dernière version, en JSON (public, pour l'auto-update) |
-| `/apk/latest.apk` | le dernier APK (public) |
+| `/apk/` | le dépôt d'APK (public) |
+| `/apk/latest.json` | la dernière version, en JSON (pour l'auto-update) |
+| `/apk/latest.apk` | le dernier APK |
 | `/health` | sonde de santé |
 
 ## Structure
@@ -26,17 +26,18 @@ docs/DEPOT-APK.md    le fonctionnement du dépôt et l'envoi depuis la CI
 ## Déploiement
 
 Le conteneur tourne sur le VPS, derrière Traefik, en tant que projet Dokploy
-`Scolévia` relié à ce dépôt : **un push sur `main` redéploie**. Les deux
-variables à définir dans l'environnement du projet :
+`Scolévia` relié à ce dépôt : **un push sur `main` redéploie**. Variables à
+définir dans l'environnement du projet :
 
 | Variable | Rôle |
 |---|---|
 | `ADMIN_TOKEN` | jeton exigé par `POST /apk/upload` (sans lui, aucun envoi) |
-| `APK_CODE` | code d'accès du dépôt (sans lui, le dépôt est fermé) |
+| `APK_PUBLIC` | `1` = dépôt ouvert à tous, sans code d'accès |
+| `APK_KEEP` | nombre d'APK conservés (les plus récents), `0` = tout garder |
 
-Le reste a des valeurs par défaut dans `docker-compose.yml`. Les APK sont
-conservés dans le volume Docker `scolevia_data`, donc un redéploiement ne les
-efface pas.
+Sans `APK_PUBLIC=1` **et** sans `APK_CODE`, le dépôt reste fermé (503) : c'est
+volontaire, l'ouverture doit être explicite. Les APK sont conservés dans le
+volume Docker `scolevia_data`, donc un redéploiement ne les efface pas.
 
 ## Envoi d'un APK
 
