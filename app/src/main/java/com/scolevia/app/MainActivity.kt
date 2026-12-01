@@ -1,0 +1,373 @@
+package com.scolevia.app
+
+import android.graphics.Color.TRANSPARENT
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Badge
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.PeopleOutline
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role as SemanticRole
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import kotlinx.coroutines.flow.MutableStateFlow
+
+class MainActivity : ComponentActivity() {
+    private var appliedBars: Pair<Boolean, Int>? = null
+    private val openUpdates = MutableStateFlow(0)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (intent.action == OpenUpdatesAction) openUpdates.value++
+        val preferences = getSharedPreferences("appearance", MODE_PRIVATE)
+        val saved = ThemeMode.entries.firstOrNull { it.name == preferences.getString("theme", null) }
+        setContent {
+            var mode by remember { mutableStateOf(saved ?: ThemeMode.System) }
+            val updateRequest by openUpdates.collectAsStateWithLifecycle()
+            ScoleviaTheme(mode) {
+                val surface = MaterialTheme.colorScheme.surface
+                val dark = surface.luminance() <= 0.5
+                ScoleviaApp(
+                    mode = mode,
+                    updateRequest = updateRequest,
+                    onTheme = {
+                        mode = it
+                        preferences.edit().putString("theme", it.name).apply()
+                    },
+                    updateSystemBars = { connected ->
+                        val darkStatus = connected || dark
+                        val navigationBackground = surface.toArgb()
+                        val bars = darkStatus to navigationBackground
+                        if (appliedBars != bars) {
+                            appliedBars = bars
+                            enableEdgeToEdge(
+                                statusBarStyle = if (darkStatus) SystemBarStyle.dark(TRANSPARENT)
+                                    else SystemBarStyle.light(TRANSPARENT, TRANSPARENT),
+                                navigationBarStyle = if (dark) SystemBarStyle.dark(navigationBackground)
+                                    else SystemBarStyle.light(navigationBackground, navigationBackground),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == OpenUpdatesAction) openUpdates.value++
+    }
+}
+
+private enum class Setup { Welcome, Direct, Qr }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ScoleviaApp(
+    mode: ThemeMode,
+    updateRequest: Int,
+    onTheme: (ThemeMode) -> Unit,
+    updateSystemBars: (Boolean) -> Unit,
+    model: SchoolViewModel = viewModel(),
+    updates: UpdateViewModel = viewModel(),
+) {
+    val state by model.state.collectAsStateWithLifecycle()
+    val updateState by updates.state.collectAsStateWithLifecycle()
+    val offer = updateState.result?.available
+    var showUpdates by rememberSaveable { mutableStateOf(false) }
+    val openUpdates: () -> Unit = { showUpdates = true }
+    LaunchedEffect(updateRequest) { if (updateRequest > 0) openUpdates() }
+    if (showUpdates) UpdateDialog(updateState, updates) { showUpdates = false }
+    var role by rememberSaveable { mutableStateOf(Role.Parent) }
+    var page by rememberSaveable { mutableStateOf(Setup.Welcome) }
+    var qr by remember { mutableStateOf<String?>(null) }
+    val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
+        result.contents?.let {
+            qr = it
+            page = Setup.Qr
+            model.clearError()
+        }
+    }
+    val scan: () -> Unit = {
+        scanner.launch(
+            ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                .setPrompt("Place le QR code PRONOTE dans le cadre")
+                .setBeepEnabled(false).setBarcodeImageEnabled(false),
+        )
+    }
+    val goBack: () -> Unit = {
+        page = Setup.Welcome
+        qr = null
+        model.clearError()
+    }
+    LaunchedEffect(state.session) {
+        if (state.session != null) {
+            page = Setup.Welcome
+            qr = null
+        }
+    }
+    BackHandler(state.session == null && (page != Setup.Welcome || state.busy)) {
+        if (!state.busy) goBack()
+    }
+    SideEffect { updateSystemBars(state.session != null) }
+    if (state.session != null) {
+        SchoolNavigation(state, model, mode, onTheme, offer, openUpdates)
+        return
+    }
+    Scaffold(
+        modifier = Modifier.imePadding(),
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        topBar = {
+            if (page != Setup.Welcome) {
+                TopAppBar(
+                    title = { Text("scolévia", style = MaterialTheme.typography.titleLarge) },
+                    navigationIcon = {
+                        IconButton(onClick = goBack, enabled = !state.busy) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Retour")
+                        }
+                    },
+                )
+            }
+        },
+    ) { insets ->
+        Box(Modifier.fillMaxSize().padding(insets), contentAlignment = Alignment.TopCenter) {
+            Column(
+                Modifier.widthIn(max = 500.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                when (page) {
+                    Setup.Welcome -> Welcome(
+                        role, state.busy, state.error,
+                        onRole = { role = it; model.clearError() },
+                        onQr = scan,
+                        onDirect = { page = Setup.Direct; model.clearError() },
+                        onDemo = { model.demo(role) },
+                        offer = offer,
+                        openUpdates = openUpdates,
+                    )
+                    Setup.Direct -> DirectForm(role, state, model)
+                    Setup.Qr -> QrForm(role, state, qr, model, scan)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Welcome(
+    role: Role, busy: Boolean, error: String?, onRole: (Role) -> Unit,
+    onQr: () -> Unit, onDirect: () -> Unit, onDemo: () -> Unit,
+    offer: AvailableUpdate?, openUpdates: () -> Unit,
+) {
+    Hero()
+    if (offer != null) UpdateBanner(offer, openUpdates)
+    Text("Choisir un profil", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Role.entries.forEach { option ->
+            val chosen = option == role
+            val palette = MaterialTheme.colorScheme
+            val shape = MaterialTheme.shapes.medium
+            Surface(
+                color = if (chosen) palette.primaryContainer else palette.surfaceContainerLowest,
+                contentColor = if (chosen) palette.onPrimaryContainer else palette.onSurface,
+                shape = shape,
+                modifier = Modifier.weight(1f)
+                    .border(1.dp, if (chosen) palette.primary else palette.outlineVariant, shape)
+                    .selectable(chosen, enabled = !busy, role = SemanticRole.RadioButton) { onRole(option) },
+            ) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Icon(if (option == Role.Parent) Icons.Outlined.PeopleOutline else Icons.Outlined.School, null)
+                    Text(option.label, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (option == Role.Parent) "Suivre mes enfants" else "Voir mes résultats",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        PrimaryAction("Scanner un QR code PRONOTE", !busy, onClick = onQr) {
+            Icon(Icons.Outlined.QrCodeScanner, null, modifier = Modifier.padding(end = 8.dp))
+        }
+        OutlinedButton(onClick = onDirect, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
+            Icon(Icons.Outlined.Badge, null, modifier = Modifier.padding(end = 8.dp))
+            Text("Saisir mes identifiants")
+        }
+        TextButton(onClick = onDemo, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+            Text("Essayer la démo PRONOTE")
+        }
+        if (offer == null) {
+            TextButton(onClick = openUpdates, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                Text("Mises à jour")
+            }
+        }
+    }
+    if (busy) Loading("Connexion à PRONOTE…")
+    if (error != null) ErrorMessage(error)
+}
+
+@Composable
+private fun Hero() {
+    val colors = MaterialTheme.colorScheme
+    val brand = LocalBrand.current
+    Column(
+        Modifier.fillMaxWidth().padding(top = 22.dp, bottom = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        Surface(color = brand.header, shape = MaterialTheme.shapes.large) {
+            Box(Modifier.size(84.dp), contentAlignment = Alignment.Center) {
+                BirdMark(brand.onHeader, Modifier.size(45.dp))
+            }
+        }
+        Text(
+            "scolévia", style = MaterialTheme.typography.headlineLarge, color = colors.primary,
+            modifier = Modifier.semantics { heading() },
+        )
+        Text("La vie scolaire, autrement.", color = colors.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun DirectForm(role: Role, state: SchoolState, model: SchoolViewModel) {
+    var url by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var accountPin by remember { mutableStateOf("") }
+    FormTitle("Connexion " + role.label, "Renseigne l’adresse directe de ton espace PRONOTE. Avec un ENT ou ÉduConnect, utilise le QR code de ton espace PRONOTE.")
+    OutlinedTextField(
+        url, { url = it }, Modifier.fillMaxWidth(), enabled = !state.busy, singleLine = true,
+        label = { Text("Adresse PRONOTE") }, placeholder = { Text("https://…/pronote/") },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+    )
+    OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(), enabled = !state.busy, singleLine = true,
+        label = { Text("Identifiant PRONOTE") })
+    SecretField("Mot de passe PRONOTE", password, !state.busy) { password = it }
+    SecretField("PIN du compte (facultatif)", accountPin, !state.busy, numeric = true) { accountPin = it }
+    PrimaryAction("Se connecter", !state.busy && url.isNotBlank() && username.isNotBlank() && password.isNotEmpty(), {
+        model.signIn(role, url, username.trim(), password, accountPin)
+    })
+    if (state.busy) Loading("Connexion à PRONOTE…")
+    state.error?.let { ErrorMessage(it) }
+}
+
+@Composable
+private fun QrForm(role: Role, state: SchoolState, qr: String?, model: SchoolViewModel, scan: () -> Unit) {
+    var pin by remember(qr) { mutableStateOf("") }
+    var accountPin by remember(qr) { mutableStateOf("") }
+    FormTitle(
+        "Associer l’espace " + role.label,
+        if (qr != null) "Saisis les quatre chiffres choisis en générant le QR code dans PRONOTE."
+        else "Génère le code dans ton espace PRONOTE depuis un autre écran, puis scanne-le ici.",
+    )
+    if (qr != null) {
+        SecretField("Code à 4 chiffres du QR", pin, !state.busy, numeric = true) { pin = it.take(4) }
+        SecretField("PIN du compte (facultatif)", accountPin, !state.busy, numeric = true) { accountPin = it }
+        PrimaryAction("Associer le compte", !state.busy && pin.length == 4, {
+            model.pair(role, qr, pin, accountPin)
+        })
+    }
+    OutlinedButton(onClick = scan, enabled = !state.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
+        Text(if (qr == null) "Scanner le QR code" else "Scanner un autre QR code")
+    }
+    if (state.busy) Loading("Connexion à PRONOTE…")
+    state.error?.let { ErrorMessage(it) }
+}
+
+@Composable
+private fun FormTitle(title: String, description: String) {
+    Text(title, style = MaterialTheme.typography.headlineMedium, modifier = Modifier.semantics { heading() })
+    Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+@Composable
+private fun SecretField(label: String, value: String, enabled: Boolean, numeric: Boolean = false, change: (String) -> Unit) {
+    OutlinedTextField(
+        value, { change(if (numeric) it.filter { char -> char in '0'..'9' } else it) },
+        modifier = Modifier.fillMaxWidth(), label = { Text(label) }, enabled = enabled, singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.NumberPassword else KeyboardType.Password),
+        leadingIcon = { Icon(Icons.Outlined.Lock, null) },
+    )
+}
+
+@Composable
+private fun PrimaryAction(label: String, enabled: Boolean, onClick: () -> Unit, icon: (@Composable () -> Unit)? = null) {
+    Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
+        icon?.invoke()
+        Text(label)
+    }
+}
+
+@Composable
+internal fun Loading(label: String) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+internal fun ErrorMessage(code: String) {
+    val message = when (code) {
+        "url" -> "Saisis l’adresse HTTPS de ton établissement ou de ton espace PRONOTE."
+        "qr" -> "Ce code ne permet pas d’associer un compte. Génère un nouveau QR code dans ton espace PRONOTE sur ordinateur."
+        "wrong_role" -> "Cette adresse correspond à l’autre profil. Vérifie que le profil sélectionné correspond à ton espace PRONOTE."
+        "pin" -> "Le code du QR est incorrect. Vérifie les quatre chiffres choisis dans PRONOTE."
+        "mfa" -> "PRONOTE demande le PIN de sécurité du compte. Vérifie ce PIN et génère un nouveau QR code si nécessaire."
+        "credentials" -> "PRONOTE a refusé la connexion. Vérifie l’identifiant et le mot de passe."
+        "redirect" -> "L’établissement redirige vers une autre page. Si tu utilises un ENT ou ÉduConnect, associe ton compte avec un QR code."
+        "expired" -> "La session PRONOTE a expiré. Reconnecte-toi ou génère un nouveau QR code."
+        "child" -> "Aucun élève accessible pour ce compte."
+        "network" -> "Impossible de joindre PRONOTE. Vérifie la connexion Internet et réessaie."
+        "rate" -> "PRONOTE limite les tentatives. Attends un moment avant de réessayer."
+        else -> "Scolévia n’a pas pu lire la réponse de PRONOTE. Réessaie dans un instant."
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        shape = MaterialTheme.shapes.medium,
+    ) {
+        Text(message, Modifier.padding(14.dp), style = MaterialTheme.typography.bodyMedium)
+    }
+}

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-01T20:31:41Z",
+  "title": "Design System: Scolévia",
+  "extensions": {
+    "colorMeta": {
+      "header": {
+        "role": "primary",
+        "displayName": "Vert forêt"
+      },
+      "header-dark": {
+        "role": "primary",
+        "displayName": "Bleu nuit"
+      },
+      "primary": {
+        "role": "primary",
+        "displayName": "Vert profond"
+      },
+      "primary-dark": {
+        "role": "primary",
+        "displayName": "Turquoise"
+      },
+      "primary-container": {
+        "role": "secondary",
+        "displayName": "Menthe"
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Fond clair"
+      },
+      "surface-dark": {
+        "role": "neutral",
+        "displayName": "Fond bleu nuit"
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Titre d’écran",
+        "purpose": "Salutation ou intitulé de la section active."
+      }
+    }
+  },
+  "narrative": {
+    "northStar": "Une journée scolaire visible d’un coup d’œil.",
+    "overview": "L’oiseau au trait, le nom « scolévia » en minuscules et les deux vagues de l’en-tête reprennent les maquettes de référence. L’accueil passe de la date aux enfants, puis à l’emploi du temps, aux notes et aux devoirs. Les couleurs servent aux commandes et aux états, tandis que les matières et les résultats restent faciles à lire."
+  }
+}

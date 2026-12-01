@@ -2,3 +2,11 @@ __pycache__/
 *.pyc
 *.apk
 .env
+.gradle/
+.codex-attachments/
+.idea/
+.venv/
+.kotlin/
+local.properties
+**/build/
+*.iml
