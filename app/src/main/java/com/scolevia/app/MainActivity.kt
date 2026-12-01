@@ -129,7 +129,7 @@ private fun ScoleviaApp(
             model.clearError()
         }
     }
-    val images = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+    val images = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             importing = true
             scope.launch {
@@ -211,7 +211,7 @@ private fun ScoleviaApp(
                         role, state.busy || importing, state.error,
                         onRole = { role = it; model.clearError() },
                         onQr = scan,
-                        onImport = { images.launch("image/*") },
+                        onImport = { images.launch(arrayOf("image/*")) },
                         onDirect = { page = Setup.Direct; model.clearError() },
                         onDemo = { model.demo(role) },
                         offer = offer,
