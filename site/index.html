@@ -58,11 +58,12 @@
 
   /* Un seul moment animé : l'arrivée du hero. */
   @keyframes rise{from{opacity:0; transform:translateY(10px)} to{opacity:1; transform:none}}
-  .hero > *{animation:rise .5s cubic-bezier(.16,1,.3,1) both}
-  .hero > *:nth-child(2){animation-delay:.07s}
-  .hero > *:nth-child(3){animation-delay:.14s}
-  .hero > *:nth-child(4){animation-delay:.21s}
-  @media (prefers-reduced-motion:reduce){.hero > *{animation:none}}
+  .hero-copy > *{animation:rise .5s cubic-bezier(.16,1,.3,1) both}
+  .hero-copy > *:nth-child(2){animation-delay:.07s}
+  .hero-copy > *:nth-child(3){animation-delay:.14s}
+  .hero-copy > *:nth-child(4){animation-delay:.21s}
+  .hero-app{animation:rise .55s cubic-bezier(.16,1,.3,1) .18s both}
+  @media (prefers-reduced-motion:reduce){.hero-copy > *,.hero-app{animation:none}}
 
   .hero{padding:32px 0 8px; text-align:center}
   h1{
@@ -124,13 +125,70 @@
   footer a{color:var(--muted); text-decoration:none; text-underline-offset:3px}
   footer a:hover{color:var(--text); text-decoration:underline}
 
+  /* Aperçu de l'appli : reproduit l'accueil réel (SchoolHome.kt), pas une maquette inventée.
+     Écran volontairement plus haut que son contenu : l'appli défile, l'aperçu s'arrête net. */
+  .hero-app{margin:36px auto 0; width:100%; max-width:320px}
+  .hero-app figcaption{margin:14px 0 0; font-size:12.5px; color:var(--muted); text-align:center}
+  .phone{background:#081C2D; border:1px solid #6B8C9C; border-radius:24px; padding:7px}
+  .screen{background:var(--surface); border-radius:16px; overflow:hidden; aspect-ratio:272/540;
+    font-size:13px; line-height:1.35}
+  .app-head{position:relative; overflow:hidden; background:var(--bg);
+    border-radius:0 0 16px 16px; padding:11px 7px 15px}
+  .app-head .waves{position:absolute; inset:0; width:100%; height:100%; display:block}
+  .app-row{position:relative; display:flex; align-items:center; gap:8px; padding:0 3px}
+  .app-ic{width:28px; height:28px; display:grid; place-items:center; color:#F2FBFF; opacity:.85; flex:none}
+  .app-ic svg{width:16px; height:16px; display:block; fill:none; stroke:currentColor;
+    stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round}
+  .app-bird{width:21px; height:21px; display:block; flex:none}
+  .app-name{flex:1; font-weight:700; font-size:15px; color:#F2FBFF; letter-spacing:-.01em}
+  .app-greet{position:relative; padding:7px 9px 0}
+  .app-greet b{display:block; font-weight:800; font-size:19px; color:#F2FBFF; letter-spacing:-.02em}
+  .app-greet span{display:block; margin-top:2px; font-size:12px; color:#BBDBE7}
+  .app-body{display:grid; gap:8px; padding:9px 9px 13px}
+  .chips{display:flex; gap:6px; overflow:hidden}
+  .chip{display:inline-flex; align-items:center; gap:5px; height:30px; padding:0 9px; flex:none;
+    border-radius:10px; font-size:11.5px; font-weight:600; background:#081C2D;
+    border:1px solid var(--line); color:var(--text)}
+  .chip.on{background:#0E666D; border-color:#0E666D; color:#F1FFFE}
+  .chip svg{width:13px; height:13px; flex:none; fill:none; stroke:currentColor;
+    stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round}
+  .p{background:#10293D; border:1px solid var(--line); border-radius:16px; overflow:hidden}
+  .p-head{display:flex; align-items:center; gap:7px; background:#153C4A; padding:7px 9px;
+    font-weight:700; font-size:12px; color:#A8EDE6}
+  .p-head svg{width:14px; height:14px; flex:none; fill:none; stroke:var(--accent);
+    stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round}
+  .p-head .chev{margin-left:auto; color:#A8EDE6; opacity:.65}
+  .p-row{display:flex; align-items:center; gap:8px; padding:7px 9px; color:var(--text)}
+  .p-row + .p-row{border-top:1px solid var(--line)}
+  .p-row .dot{width:5px; height:5px; border-radius:50%; background:var(--accent); flex:none}
+  .p-row .when{width:36px; flex:none; font-size:11px; color:var(--muted)}
+  .p-row .lbl{flex:1; font-size:12px; line-height:1.3}
+  .p-row .lbl small{display:block; color:var(--muted); font-size:10.5px; line-height:1.3}
+  .grades{display:flex; gap:7px; padding:7px}
+  .grade{flex:1; background:#123047; border-radius:10px; padding:7px 5px; text-align:center}
+  .grade b{display:block; font-size:17px; font-weight:800; color:var(--accent); line-height:1.2}
+  .grade span{display:block; font-size:10.5px; color:var(--text); margin-top:1px; line-height:1.25}
+
   @media (min-width:720px){
     .hero{padding:60px 0 8px}
     .sec{padding:72px 0 0}
   }
   @media (min-width:900px){
+    /* Deux colonnes : la promesse à gauche, l'appli à droite. */
+    .hero{display:grid; grid-template-columns:minmax(0,1fr) 280px; gap:56px;
+      align-items:center; text-align:left; padding:64px 0 24px}
+    .hero-app{margin:0; max-width:none}
+    .lead{margin:0 0 30px}
+    .cta{justify-content:flex-start}
+    .btn{width:auto}
     .sec{grid-template-columns:300px 1fr; gap:56px; align-items:start}
     .sec-head{position:sticky; top:28px}
+  }
+  /* 320 px : la nav ne doit pas pousser la page hors de l'écran. */
+  @media (max-width:359px){
+    .wrap{padding:0 14px}
+    .logo{font-size:16px}
+    header nav a{padding:0 8px; font-size:13px}
   }
 </style>
 </head>
@@ -154,22 +212,104 @@
 
   <main>
     <div class="hero">
-      <h1>PRONOTE dans une appli, <span class="accent">pas dans un navigateur.</span></h1>
-      <p class="lead">
-        Notes et moyennes, emploi du temps, devoirs, messages : Scolévia reprend
-        l'essentiel de PRONOTE dans une interface pensée pour le téléphone,
-        pour les parents comme pour les élèves.
-      </p>
-      <div class="cta">
-        <a class="btn" href="/apk/">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-               stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 3v12"/><path d="m7 12 5 5 5-5"/><path d="M5 21h14"/>
-          </svg>
-          Télécharger l'application
-        </a>
+      <div class="hero-copy">
+        <h1>PRONOTE dans une appli, <span class="accent">pas dans un navigateur.</span></h1>
+        <p class="lead">
+          Notes et moyennes, emploi du temps, devoirs, messages : Scolévia reprend
+          l'essentiel de PRONOTE dans une interface pensée pour le téléphone,
+          pour les parents comme pour les élèves.
+        </p>
+        <div class="cta">
+          <a class="btn" href="/apk/">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                 stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12"/><path d="m7 12 5 5 5-5"/><path d="M5 21h14"/>
+            </svg>
+            Télécharger l'application
+          </a>
+        </div>
+        <p class="under">APK pour Android 8 ou plus · installation directe, hors Play Store</p>
       </div>
-      <p class="under">APK pour Android 8 ou plus · installation directe, hors Play Store</p>
+
+      <figure class="hero-app">
+        <div class="phone" aria-hidden="true">
+          <div class="screen">
+            <div class="app-head">
+              <!-- Les deux vagues de l'en-tête, tracées comme dans SchoolHome.kt. -->
+              <svg class="waves" viewBox="0 0 100 100" preserveAspectRatio="none">
+                <path d="M67,100 C57,78 79,63 103,62 L100,100 Z" fill="#0A5266"/>
+                <path d="M74,100 C83,84 92,77 100,72 L100,100 Z" fill="#078590"/>
+              </svg>
+              <div class="app-row">
+                <span class="app-ic"><svg viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg></span>
+                <svg class="app-bird" viewBox="0 0 40 40" fill="none" stroke="#42E1D2"
+                     stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+                  <g transform="translate(6 6) scale(.7)">
+                    <path d="M6.7,30.5L21.5,10.6C23.1,8.5 24.9,7.2 27.1,7.2C30.7,7.2 33.2,10.1 33.2,14.4V17.1C33.2,24.1 27.9,29 20.7,29H8.1M19.2,14.1C22.9,17.1 24.4,22.3 20.9,26.6C19.8,27.8 18.1,28.7 16.3,29M17.9,29V32.4M23.6,28.7V32.4M33.4,13.8H36.1"/>
+                    <circle cx="27.6" cy="12.4" r="1.4" fill="#42E1D2" stroke="none"/>
+                  </g>
+                </svg>
+                <span class="app-name">scolévia</span>
+                <span class="app-ic"><svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v5h-5"/></svg></span>
+              </div>
+              <div class="app-greet">
+                <b>Bonjour !</b>
+                <span>Mardi 2 décembre</span>
+              </div>
+            </div>
+
+            <div class="app-body">
+              <div class="chips">
+                <span class="chip on">
+                  <svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><circle cx="17" cy="9.5" r="2.4"/><path d="M3 19c0-3 2.7-5 6-5s6 2 6 5"/><path d="M16 14c2.8 0 5 1.7 5 4.3"/></svg>
+                  Tous
+                </span>
+                <span class="chip">
+                  <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.4"/><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"/></svg>
+                  Camille
+                </span>
+                <span class="chip">
+                  <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.4"/><path d="M5 20c0-3.6 3.1-6 7-6s7 2.4 7 6"/></svg>
+                  Noé
+                </span>
+              </div>
+
+              <div class="p">
+                <div class="p-head">
+                  <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4"/><path d="M16 3v4"/><path d="M3 11h18"/></svg>
+                  Aujourd'hui
+                  <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+                </div>
+                <div class="p-row"><span class="dot"></span><span class="when">08:25</span><span class="lbl">Mathématiques</span></div>
+                <div class="p-row"><span class="dot"></span><span class="when">10:20</span><span class="lbl">Français</span></div>
+              </div>
+
+              <div class="p">
+                <div class="p-head">
+                  <svg viewBox="0 0 24 24"><path d="M4 19V5"/><path d="M4 19h16"/><path d="M8 15v-4"/><path d="M13 15V8"/><path d="M18 15v-6"/></svg>
+                  Dernières notes
+                  <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+                </div>
+                <div class="grades">
+                  <div class="grade"><b>15/20</b><span>Histoire-Géo.</span></div>
+                  <div class="grade"><b>12,5/20</b><span>Physique</span></div>
+                </div>
+              </div>
+
+              <div class="p">
+                <div class="p-head">
+                  <svg viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2.5h6V4"/><path d="M9 10h6"/><path d="M9 14h4"/></svg>
+                  Devoirs à venir
+                  <svg class="chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg>
+                </div>
+                <div class="p-row"><span class="dot"></span><span class="when">jeu. 4</span><span class="lbl">Mathématiques<small>exercices 12 à 15</small></span></div>
+                <div class="p-row"><span class="dot"></span><span class="when">ven. 5</span><span class="lbl">Français<small>lire le chapitre 3</small></span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <figcaption>Aperçu de l'écran d'accueil</figcaption>
+      </figure>
     </div>
 
     <section class="sec">
