@@ -16,6 +16,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material.icons.outlined.ZoomOut
+import androidx.compose.material.icons.outlined.Today
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -43,6 +44,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.ceil
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val DayLabel = DateTimeFormatter.ofPattern("EEE d", Locale.FRANCE)
@@ -61,8 +63,6 @@ private const val MinutesPerHour = 60
 internal fun ScheduleScreen(
     state: SchoolState,
     model: SchoolViewModel,
-    learner: Learner,
-    session: Session,
     modifier: Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -72,7 +72,7 @@ internal fun ScheduleScreen(
     var week by rememberSaveable { mutableStateOf(false) }
     var zoom by rememberSaveable { mutableFloatStateOf(1f) }
     var anchor by remember { mutableStateOf<Offset?>(null) }
-    var selected by remember(learner.id, date) { mutableStateOf<ScheduledLesson?>(null) }
+    var selected by remember(state.learner?.id, date) { mutableStateOf<ScheduledLesson?>(null) }
     val schedule = state.content as? SchoolContent.Schedule
     val title = if (week) {
         "${monday.format(DateLabel)} – ${monday.plusDays(6).format(DateLabel)}"
@@ -80,21 +80,8 @@ internal fun ScheduleScreen(
         date.format(FullDay).replaceFirstChar { it.titlecase(Locale.FRANCE) }
     }
 
+    val page: (Long) -> Unit = { direction -> model.selectScheduleDate(date.plusDays(direction * if (week) 7L else 1L)) }
     Column(modifier.padding(horizontal = 12.dp).padding(top = 8.dp, bottom = 8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (session.learners.size > 1) {
-                Box(Modifier.weight(1f)) {
-                    ChoiceMenu(learner.name, session.learners, { it.name }, !state.busy) {
-                        if (it.id != learner.id) model.show(Section.Schedule, it)
-                    }
-                }
-            } else {
-                Text(learner.name, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            }
-            TextButton(onClick = { model.selectScheduleDate(today) }, enabled = !state.busy && date != today) {
-                Text("Aujourd’hui")
-            }
-        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             SingleChoiceSegmentedButtonRow(Modifier.weight(1f)) {
                 SegmentedButton(selected = !week, onClick = { week = false }, shape = SegmentedButtonDefaults.itemShape(0, 2)) {
@@ -112,15 +99,17 @@ internal fun ScheduleScreen(
                 Icon(Icons.Outlined.ZoomIn, "Agrandir le planning")
             }
         }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            val step = if (week) 7L else 1L
-            IconButton(onClick = { model.selectScheduleDate(date.minusDays(step)) }, enabled = !state.busy) {
+        Row(Modifier.fillMaxWidth().calendarGestures({ !state.busy }, page), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { page(-1) }, enabled = !state.busy) {
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, if (week) "Semaine précédente" else "Jour précédent")
             }
             Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center)
-            IconButton(onClick = { model.selectScheduleDate(date.plusDays(step)) }, enabled = !state.busy) {
+            IconButton(onClick = { page(1) }, enabled = !state.busy) {
                 Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, if (week) "Semaine suivante" else "Jour suivant")
+            }
+            IconButton(onClick = { model.selectScheduleDate(today) }, enabled = !state.busy && date != today) {
+                Icon(Icons.Outlined.Today, "Aujourd’hui")
             }
         }
         if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -131,8 +120,8 @@ internal fun ScheduleScreen(
                 day.dayOfWeek.value <= 5 || day == date || schedule.lessons.any { it.date == day }
             } else listOf(date)
             val lessons = schedule.lessons.filter { it.date in dates }
-            key(learner.id, if (week) monday else date, week) {
-                ScheduleGrid(dates, date, today, lessons, zoom, anchor, { point, factor ->
+            key(state.learner?.id, if (week) monday else date, week) {
+                ScheduleGrid(dates, date, today, lessons, zoom, anchor, state.avatarColors, page, { point, factor ->
                     val next = (zoom * factor).coerceIn(1f, MaxZoom)
                     if (zoom != next) { anchor = point; zoom = next }
                 }, onDay = { day -> model.selectScheduleDate(day); week = false }, onLesson = { selected = it })
@@ -148,6 +137,7 @@ internal fun ScheduleScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(lesson.date.format(FullDay).replaceFirstChar { it.titlecase(Locale.FRANCE) })
                     Text(lesson.hours.ifBlank { "Horaire indisponible" })
+                    lesson.learner?.let { Text(it.firstName) }
                     if (lesson.room.isNotBlank()) Text("Salle · ${lesson.room}")
                     if (lesson.teacher.isNotBlank()) Text("Enseignant · ${lesson.teacher}")
                     if (lesson.group.isNotBlank()) Text("Groupe · ${lesson.group}")
@@ -167,6 +157,8 @@ private fun ScheduleGrid(
     lessons: List<ScheduledLesson>,
     zoom: Float,
     anchor: Offset?,
+    avatarColors: Map<String, Int>,
+    onPage: (Long) -> Unit,
     onZoom: (Offset, Float) -> Unit,
     onDay: (LocalDate) -> Unit,
     onLesson: (ScheduledLesson) -> Unit,
@@ -184,7 +176,6 @@ private fun ScheduleGrid(
     val gridHeight = hourHeight * (endHour - firstHour) + 22.dp
     val gutter = 46.dp
     val dayHeader = 48.dp
-    val currentZoom by rememberUpdatedState(onZoom)
     var lastZoom by remember { mutableFloatStateOf(zoom) }
 
     BoxWithConstraints(
@@ -212,21 +203,9 @@ private fun ScheduleGrid(
                 vertical.scrollTo(nextY.coerceIn(0, vertical.maxValue))
             }
         }
-        Column(Modifier.fillMaxSize().pointerInput(Unit) {
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                var pinching = false
-                do {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    if (event.changes.count { it.pressed && it.previousPressed } >= 2) {
-                        val factor = event.calculateZoom()
-                        if (factor.isFinite() && factor > 0f) currentZoom(event.calculateCentroid(), factor)
-                        pinching = true
-                    }
-                    if (pinching) event.changes.forEach { it.consume() }
-                } while (event.changes.any { it.pressed })
-            }
-        }) {
+        Column(Modifier.fillMaxSize().calendarGestures({ distance ->
+            if (distance > 0) horizontal.value <= 1 else horizontal.value >= horizontal.maxValue - 1
+        }, onPage, onZoom)) {
             Row(Modifier.fillMaxWidth().height(dayHeader).background(colors.surfaceContainerLow)) {
                 Box(Modifier.width(gutter).fillMaxHeight(), contentAlignment = Alignment.Center) {
                     Text("Heure", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
@@ -288,6 +267,7 @@ private fun ScheduleGrid(
                                         compact = lane < 100.dp,
                                         showTime = lane >= 106.dp && span >= 46.dp,
                                         showRoom = lane >= 106.dp && span >= 54.dp,
+                                        avatarColors = avatarColors,
                                         onClick = { onLesson(slot.lesson) })
                                 }
                             }
@@ -308,12 +288,58 @@ private fun ScheduleGrid(
 }
 
 @Composable
+private fun Modifier.calendarGestures(
+    canPage: (Float) -> Boolean,
+    onPage: (Long) -> Unit,
+    onZoom: ((Offset, Float) -> Unit)? = null,
+): Modifier {
+    val allowPage by rememberUpdatedState(canPage)
+    val page by rememberUpdatedState(onPage)
+    val zoom by rememberUpdatedState(onZoom)
+    return pointerInput(Unit) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val slop = viewConfiguration.touchSlop
+            var delta = Offset.Zero
+            var paging = false
+            var passedThrough = false
+            var multiple = false
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.changes.count { it.pressed } > 1) multiple = true
+                if (multiple) {
+                    if (event.changes.count { it.pressed && it.previousPressed } >= 2) {
+                        val factor = event.calculateZoom()
+                        if (factor.isFinite() && factor > 0f) zoom?.invoke(event.calculateCentroid(), factor)
+                    }
+                    if (zoom != null) event.changes.forEach { it.consume() }
+                } else {
+                    val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
+                    delta = pointer.position - down.position
+                    if (!paging && !passedThrough) {
+                        if (abs(delta.x) > slop && abs(delta.x) > abs(delta.y) * 1.25f) {
+                            paging = allowPage(delta.x)
+                            passedThrough = !paging
+                        } else if (abs(delta.y) > slop && abs(delta.y) >= abs(delta.x)) {
+                            passedThrough = true
+                        }
+                    }
+                    if (paging) pointer.consume()
+                }
+            } while (event.changes.any { it.pressed })
+            if (paging && !multiple && abs(delta.x) >= 48.dp.toPx()) page(if (delta.x < 0f) 1L else -1L)
+        }
+    }
+}
+
+@Composable
 private fun LessonTile(
     lesson: ScheduledLesson,
     modifier: Modifier,
     compact: Boolean,
     showTime: Boolean,
     showRoom: Boolean,
+    avatarColors: Map<String, Int>,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -324,7 +350,8 @@ private fun LessonTile(
     val label = if (compact && lesson.subject == lesson.subject.uppercase(Locale.FRANCE)) {
         lesson.subject.lowercase(Locale.FRANCE).replaceFirstChar { it.titlecase(Locale.FRANCE) }
     } else lesson.subject
-    val tileDescription = listOf(lesson.subject, lesson.hours, lesson.status, lesson.room).filter(String::isNotBlank).joinToString(", ")
+    val tileDescription = listOf(lesson.learner?.name.orEmpty(), lesson.subject, lesson.hours, lesson.status, lesson.room)
+        .filter(String::isNotBlank).joinToString(", ")
     val titleStyle = if (compact) MaterialTheme.typography.labelSmall.copy(
         lineBreak = LineBreak.Paragraph, hyphens = Hyphens.Auto, localeList = LocaleList("fr-FR"),
     ) else MaterialTheme.typography.labelMedium
@@ -332,9 +359,12 @@ private fun LessonTile(
         modifier = modifier.semantics { contentDescription = tileDescription }) {
         Column(Modifier.fillMaxSize().clip(RoundedCornerShape(5.dp)).padding(horizontal = 4.dp, vertical = 2.dp)) {
             if (showTime) Text(lesson.hours, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(label, style = titleStyle, fontWeight = FontWeight.Bold,
-                maxLines = if (canceled || showRoom && lesson.room.isNotBlank()) 1 else if (showTime) 2 else 3,
-                overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                lesson.learner?.let { LearnerAvatar(it, avatarColors[it.avatarKey] ?: 0, if (compact) 15.dp else 20.dp) }
+                Text(label, style = titleStyle, fontWeight = FontWeight.Bold,
+                    maxLines = if (canceled || showRoom && lesson.room.isNotBlank()) 1 else if (showTime) 2 else 3,
+                    overflow = TextOverflow.Ellipsis)
+            }
             if (canceled || showRoom && lesson.room.isNotBlank()) {
                 Text(if (canceled) "Annulé" else lesson.room, style = MaterialTheme.typography.labelSmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)

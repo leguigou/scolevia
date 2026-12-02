@@ -20,7 +20,6 @@ import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.EventBusy
-import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.PersonOutline
@@ -115,8 +114,8 @@ internal fun SchoolNavigation(
                         }
                     }
                     HorizontalDivider(Modifier.padding(vertical = 11.dp, horizontal = 11.dp), color = colors.outlineVariant)
-                    if (session.role == Role.Parent) {
-                        DrawerLink("Mes enfants", Icons.Outlined.Groups, false, !state.busy) {
+                    if (session.learners.any { it.photo == null }) {
+                        DrawerLink("Couleurs des avatars", Icons.Outlined.PersonOutline, false, !state.busy) {
                             scope.launch { drawer.close(); showChildren = true }
                         }
                     }
@@ -137,7 +136,7 @@ internal fun SchoolNavigation(
             containerColor = colors.surface,
             topBar = {
                 SchoolHeader(
-                    section = state.section, busy = state.busy,
+                    state = state, onAvatar = model::toggleLearner,
                     openMenu = { scope.launch { drawer.open() } }, refresh = model::refresh,
                 )
             },
@@ -177,26 +176,7 @@ internal fun SchoolNavigation(
         )
     }
     if (showChildren) {
-        AlertDialog(
-            onDismissRequest = { showChildren = false },
-            title = { Text("Mes enfants") },
-            text = {
-                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
-                    for (learner in session.learners) {
-                        ListItem(
-                            headlineContent = { Text(learner.name) },
-                            supportingContent = if (learner.group.isNotBlank()) { { Text(learner.group) } } else null,
-                            leadingContent = { Icon(Icons.Outlined.PersonOutline, null, tint = colors.primary) },
-                            modifier = Modifier.clip(MaterialTheme.shapes.small).clickable {
-                                showChildren = false
-                                model.selectHome(learner)
-                            },
-                        )
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showChildren = false }) { Text("Fermer") } },
-        )
+        AvatarSettings(state, model::setAvatarColor) { showChildren = false }
     }
 }
 
@@ -224,8 +204,9 @@ internal fun BirdMark(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SchoolHeader(section: Section, busy: Boolean, openMenu: () -> Unit, refresh: () -> Unit) {
+private fun SchoolHeader(state: SchoolState, onAvatar: (Learner) -> Unit, openMenu: () -> Unit, refresh: () -> Unit) {
     val brand = LocalBrand.current
+    val section = state.section
     Box(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(bottomStart = 16.dp, bottomEnd = 16.dp))
@@ -260,27 +241,32 @@ private fun SchoolHeader(section: Section, busy: Boolean, openMenu: () -> Unit, 
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         IconButton(onClick = openMenu) { Icon(Icons.Outlined.Menu, "Ouvrir le menu") }
-                        BirdMark(brand.bird, Modifier.size(29.dp))
+                        if (section == Section.Home) BirdMark(brand.bird, Modifier.size(26.dp))
                         Text(
-                            "scolévia", Modifier.weight(1f).padding(start = 7.dp),
+                            if (section == Section.Home) "scolévia" else section.label,
+                            Modifier.weight(1f).padding(start = 6.dp).semantics { heading() },
                             style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
-                        IconButton(onClick = refresh, enabled = !busy) {
-                            Icon(Icons.Outlined.Refresh, "Actualiser")
+                        IconButton(onClick = refresh, enabled = !state.busy) {
+                            if (state.busy) {
+                                CircularProgressIndicator(Modifier.size(20.dp), color = brand.onHeader, strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Outlined.Refresh, "Actualiser")
+                            }
                         }
                     }
-                    Column(
-                        Modifier.fillMaxWidth().padding(start = 17.dp, end = 17.dp, top = 3.dp, bottom = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 14.dp, end = 10.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            if (section == Section.Home) "Bonjour !" else section.label,
-                            style = MaterialTheme.typography.headlineMedium,
-                            modifier = Modifier.semantics { heading() },
-                        )
                         if (section == Section.Home) {
                             val label = LocalDate.now().format(HeaderDate).replaceFirstChar { it.titlecase(Locale.FRANCE) }
-                            Text(label, style = MaterialTheme.typography.bodyMedium, color = brand.headerDetail)
+                            Text(label, Modifier.weight(1f).padding(end = 4.dp), style = MaterialTheme.typography.bodyMedium,
+                                color = brand.headerDetail, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            AvatarFilters(state, onAvatar, Modifier.widthIn(max = 144.dp))
+                        } else {
+                            AvatarFilters(state, onAvatar, Modifier.weight(1f))
                         }
                     }
                 }
@@ -289,7 +275,6 @@ private fun SchoolHeader(section: Section, busy: Boolean, openMenu: () -> Unit, 
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HomeContent(
     state: SchoolState,
@@ -299,7 +284,7 @@ private fun HomeContent(
     openUpdates: () -> Unit,
 ) {
     val session = state.session ?: return
-    val selected = state.homeLearner
+    val selected = state.learner
     val showNames = session.learners.size > 1 && selected == null
     val overview = state.overview.orEmpty().filter { selected == null || it.learner.id == selected.id }
     val today = LocalDate.now()
@@ -310,7 +295,7 @@ private fun HomeContent(
     val topLessons = todayLessons.filter { it.second.status != "Annulé" }.take(2)
     val latestGrades = overview.flatMap { child ->
         child.grades.orEmpty().map { child.learner to it }
-    }.sortedByDescending { it.second.date }.take(2)
+    }.sortedByDescending { it.second.received }.take(2)
     val homework = overview.flatMap { child ->
         child.homework.orEmpty().filter { it.status != "Fait" }.map { child.learner to it }
     }.sortedBy { it.second.date }.take(2)
@@ -321,26 +306,7 @@ private fun HomeContent(
         verticalArrangement = Arrangement.spacedBy(9.dp),
     ) {
         if (offer != null) item { UpdateBanner(offer, openUpdates) }
-        item {
-            if (session.learners.size > 1) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    ChildChip("Tous", Icons.Outlined.Groups, selected == null, !state.busy) { model.selectHome(null) }
-                    for (child in session.learners) {
-                        ChildChip(child.shortName(), Icons.Outlined.PersonOutline, selected?.id == child.id, !state.busy) {
-                            model.selectHome(child)
-                        }
-                    }
-                }
-            } else {
-                val learner = session.learners.first()
-                Text(
-                    listOf(learner.name, learner.group).filter { it.isNotBlank() }.joinToString(" · "),
-                    Modifier.padding(horizontal = 2.dp, vertical = 7.dp),
-                    style = MaterialTheme.typography.labelLarge,
-                )
-            }
-            if (session.demo) DemoLabel()
-        }
+        if (session.demo) item { DemoLabel() }
         when {
             state.busy -> item { Loading("Chargement depuis PRONOTE…") }
             state.error != null -> item { DashboardError(state.error, model) }
@@ -436,27 +402,6 @@ internal fun DemoLabel() {
 }
 
 @Composable
-private fun ChildChip(label: String, icon: ImageVector, selected: Boolean, enabled: Boolean, click: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    FilterChip(
-        selected = selected,
-        onClick = click,
-        enabled = enabled,
-        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        leadingIcon = { Icon(icon, null, Modifier.size(16.dp)) },
-        modifier = Modifier.heightIn(min = 48.dp),
-        shape = MaterialTheme.shapes.small,
-        colors = FilterChipDefaults.filterChipColors(
-            containerColor = colors.surfaceContainerLowest,
-            selectedContainerColor = colors.primaryContainer,
-            selectedLabelColor = colors.onPrimaryContainer,
-            selectedLeadingIconColor = colors.onPrimaryContainer,
-            iconColor = colors.primary,
-        ),
-    )
-}
-
-@Composable
 private fun OverviewPanel(title: String, icon: ImageVector, open: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
@@ -546,8 +491,4 @@ private fun PreviewDivider() {
     HorizontalDivider(Modifier.padding(horizontal = 11.dp), color = MaterialTheme.colorScheme.outlineVariant)
 }
 
-private fun Learner.shortName(): String {
-    val words = name.trim().split(Regex("\\s+"))
-    val givenNames = words.dropWhile { word -> word.none(Char::isLowerCase) }
-    return givenNames.firstOrNull() ?: name
-}
+private fun Learner.shortName(): String = firstName

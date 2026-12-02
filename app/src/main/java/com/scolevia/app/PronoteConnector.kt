@@ -76,7 +76,14 @@ class PronoteConnector : SchoolConnector {
     private fun connected(session: PronoteSession): List<Learner> {
         val learners = session.resources.map {
             val group = it.optJSONObject("classeDEleve")
-            Learner(it.getString("N"), it.getString("L"), group?.optString("L").orEmpty(), it.wrapped("Etablissement").optString("L"))
+            val id = it.getString("N")
+            val name = it.getString("L")
+            val parts = name.trim().split(Regex("\\s+"))
+            val first = it.value("prenom").ifBlank {
+                parts.drop(1).firstOrNull { part -> part.any(Char::isLowerCase) } ?: parts.last().substringBefore('-')
+            }
+            Learner(id, name, group?.optString("L").orEmpty(), it.wrapped("Etablissement").optString("L"),
+                first, session.avatarKey(id), if (it.optBoolean("avecPhoto")) session.photo(id) else null)
         }
         active = session
         return learners
@@ -88,7 +95,7 @@ class PronoteConnector : SchoolConnector {
         val tabs = child.array("listeOngletsPourPeriodes").objects()
         val default = (tabs.firstOrNull { it.optInt("G") == 198 } ?: tabs.firstOrNull())
             ?.wrapped("periodeParDefaut")?.optString("N")
-        val period = periods.firstOrNull { it.id == selected } ?: periods.firstOrNull { it.id == default }
+        val period = periods.firstOrNull { it.id == selected || it.name == selected } ?: periods.firstOrNull { it.id == default }
             ?: raw.indexOfFirst { item ->
                 val start = date(item.value("dateDebut"))
                 val end = date(item.value("dateFin"))
@@ -100,9 +107,17 @@ class PronoteConnector : SchoolConnector {
         val items = response.array("listeDevoirs").objects().mapNotNull { item ->
             val day = date(item.value("date")) ?: return@mapNotNull null
             Grade(day, item.wrapped("service").optString("L"), item.optString("commentaire"),
-                grade(item.value("note")), grade(item.value("bareme")))
-        }.sortedByDescending(Grade::date)
-        return SchoolContent.Grades(periods, period.id, items)
+                grade(item.value("note")), grade(item.value("bareme")), average(item.value("moyenne")),
+                date(item.value("datePublication")) ?: day)
+        }.sortedByDescending(Grade::received)
+        val overall = GradeAverage(average(response.value("moyGenerale")), average(response.value("moyGeneraleClasse")))
+        val bySubject = response.array("listeServices").objects().mapNotNull { item ->
+            val subject = item.optString("L").ifBlank { item.wrapped("service").optString("L") }
+            val stats = GradeAverage(average(item.value("moyEleve")), average(item.value("moyClasse")),
+                average(item.value("baremeMoyEleve")))
+            if (subject.isNotBlank() && stats.available) subject to stats else null
+        }.toMap()
+        return SchoolContent.Grades(periods, period.id, items, overall, bySubject)
     }
 
     private fun homework(session: PronoteSession, child: JSONObject, today: LocalDate): SchoolContent.Agenda {
@@ -201,6 +216,7 @@ class PronoteConnector : SchoolConnector {
         private val GradeLabels = listOf("Absent", "Dispensé", "Non noté", "Inapte", "Non rendu", "Absent (0)", "Non rendu (0)", "Félicitations")
         private fun grade(raw: String): String =
             if (raw.startsWith("|")) GradeLabels.getOrNull((raw.getOrNull(1)?.digitToIntOrNull() ?: 0) - 1) ?: raw else raw
+        private fun average(raw: String): String = raw.trim().takeIf { it.replace(',', '.').toDoubleOrNull()?.isFinite() == true }.orEmpty()
         private fun date(value: String): LocalDate? {
             val (day, month, rawYear) = DateParts.find(value)?.destructured ?: return null
             val year = if (rawYear.length == 2) 2000 + rawYear.toInt() else rawYear.toInt()

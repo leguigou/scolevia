@@ -22,12 +22,13 @@ data class SchoolState(
     val busy: Boolean = false,
     val error: String? = null,
     val content: SchoolContent? = null,
-    val homeLearner: Learner? = null,
     val overview: List<LearnerOverview>? = null,
+    val avatarColors: Map<String, Int> = emptyMap(),
 )
 
 class SchoolViewModel(private val application: Application) : AndroidViewModel(application) {
     private val connector: SchoolConnector = PronoteConnector()
+    private val avatarSettings = application.getSharedPreferences("avatars", 0)
     private val mutableState = MutableStateFlow(SchoolState())
     val state = mutableState.asStateFlow()
 
@@ -49,10 +50,9 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
 
     fun show(section: Section, learner: Learner? = null, period: String? = null) {
         val current = mutableState.value
-        val session = current.session ?: return
-        if (current.busy) return
+        if (current.busy || current.session == null) return
         if (section == Section.Home) {
-            val home = current.copy(section = section, period = null, content = null)
+            val home = current.copy(section = section, learner = learner ?: current.learner, period = null, content = null)
             if (home.overview != null && current.error != "expired") {
                 mutableState.value = home.copy(error = null)
             } else {
@@ -60,13 +60,8 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
             }
             return
         }
-        val target = learner ?: if (current.section == Section.Home) {
-            current.homeLearner ?: session.learners.first()
-        } else {
-            current.learner ?: session.learners.first()
-        }
         val date = if (current.section == Section.Schedule) current.scheduleDate else LocalDate.now()
-        launch(current.copy(learner = target, section = section, period = period, scheduleDate = date, content = null)) {
+        launch(current.copy(learner = learner ?: current.learner, section = section, period = period, scheduleDate = date, content = null)) {
             load()
         }
     }
@@ -83,11 +78,23 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         }
     }
 
-    fun selectHome(learner: Learner?) {
+    fun toggleLearner(learner: Learner) {
         val current = mutableState.value
-        if (current.busy || current.session == null) return
-        mutableState.value = current.copy(homeLearner = learner)
-        if (current.section != Section.Home) show(Section.Home)
+        if (current.busy || (current.session?.learners?.size ?: 0) <= 1) return
+        val target = learner.takeUnless { current.learner?.id == it.id }
+        val changed = current.copy(learner = target)
+        if (current.section == Section.Home) {
+            mutableState.value = changed
+        } else {
+            launch(changed.copy(content = null)) { load() }
+        }
+    }
+
+    fun setAvatarColor(learner: Learner, color: Int) {
+        if (learner.photo != null) return
+        avatarSettings.edit().putInt(learner.avatarKey, color).apply()
+        val current = mutableState.value
+        mutableState.value = current.copy(avatarColors = current.avatarColors + (learner.avatarKey to color))
     }
 
     fun refresh() {
@@ -109,8 +116,11 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         if (mutableState.value.busy) return
         launch(SchoolState()) {
             val learners = logIn()
-            val learner = learners.firstOrNull() ?: throw ConnectionIssue("child")
-            mutableState.value = SchoolState(Session(role, demo, learners), learner, busy = true)
+            if (learners.isEmpty()) throw ConnectionIssue("child")
+            val colors = learners.mapIndexed { index, learner ->
+                learner.avatarKey to avatarSettings.getInt(learner.avatarKey, index)
+            }.toMap()
+            mutableState.value = SchoolState(Session(role, demo, learners), learners.singleOrNull(), busy = true, avatarColors = colors)
             load()
         }
     }
@@ -132,14 +142,34 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
             mutableState.value = current.copy(overview = overview)
             return
         }
-        val learner = current.learner ?: return
-        val content = connector.read(current.section, learner.id, current.period, current.scheduleDate)
-        mutableState.value = current.copy(content = content, period = (content as? SchoolContent.Grades)?.selected)
+        val children = current.learner?.let(::listOf) ?: session.learners
+        val content = if (children.size == 1) {
+            connector.read(current.section, children[0].id, current.period, current.scheduleDate)
+        } else {
+            val results = children.mapNotNull { child ->
+                available { connector.read(current.section, child.id, current.period, current.scheduleDate) }?.let { child to it }
+            }
+            if (results.isEmpty()) throw ConnectionIssue("unavailable")
+            when (current.section) {
+                Section.Grades -> SchoolContent.FamilyGrades(results.map { (child, data) -> child to data as SchoolContent.Grades })
+                Section.Homework -> SchoolContent.Agenda(results.flatMap { (child, data) ->
+                    (data as SchoolContent.Agenda).items.map { it.copy(learner = child) }
+                }.sortedBy(AgendaEntry::date))
+                Section.Schedule -> SchoolContent.Schedule(current.scheduleDate.schoolWeekStart(), results.flatMap { (child, data) ->
+                    (data as SchoolContent.Schedule).lessons.map { it.copy(learner = child) }
+                })
+                Section.Home -> error("Home uses its own previews")
+            }
+        }
+        mutableState.value = mutableState.value.copy(content = content)
     }
 
     private suspend fun preview(section: Section, learner: Learner): SchoolContent? =
+        available { connector.read(section, learner.id, null) }
+
+    private suspend fun available(read: suspend () -> SchoolContent): SchoolContent? =
         try {
-            connector.read(section, learner.id, null)
+            read()
         } catch (issue: ConnectionIssue) {
             if (issue.code != "unavailable") throw issue
             null

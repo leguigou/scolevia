@@ -1,5 +1,8 @@
 package com.scolevia.app
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import java.io.IOException
 import okhttp3.HttpUrl
 import okhttp3.Cookie
 import okhttp3.CookieJar
@@ -118,6 +121,29 @@ internal class PronoteSession(private val page: HttpUrl, private val role: Role)
         val value = reply.opt("dataSec") ?: return JSONObject()
         val envelope = if (value is JSONObject) value else decode(value.toString())
         return envelope.optJSONObject("data") ?: JSONObject()
+    }
+
+    fun avatarKey(id: String): String = digest("SHA-256", "${page.scheme}://${page.host}:${page.port}/${page.pathSegments.dropLast(1)}/$id".toByteArray()).hex()
+
+    fun photo(id: String): Bitmap? {
+        val token = crypto.encrypt(obj("N" to id, "Actif" to true).toString().toByteArray()).hex()
+        val endpoint = page.newBuilder().query(null).removePathSegment(page.pathSegments.lastIndex)
+            .addPathSegments("FichiersExternes/$token/photo.jpg").addQueryParameter("Session", attributes.getValue("h")).build()
+        return try {
+            client.newCall(Request.Builder().url(endpoint).header("User-Agent", DesktopAgent).build()).execute().use { reply ->
+                val body = reply.body ?: return null
+                if (!reply.isSuccessful || body.source().request(512L * 1024 + 1)) return null
+                val bytes = body.bytes()
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                val edge = maxOf(bounds.outWidth, bounds.outHeight)
+                if (edge !in 1..8192) return null
+                val sample = Integer.highestOneBit((edge / 128).coerceAtLeast(1))
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            }
+        } catch (_: IOException) {
+            null
+        }
     }
 
     private fun flag(name: String) = attributes[name]?.lowercase(Locale.ROOT) in setOf("true", "1")
