@@ -28,9 +28,13 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -178,7 +182,7 @@ private fun ScheduleGrid(
         ?.coerceAtLeast(18) ?: 18
     val hourHeight = 62.dp * zoom
     val gridHeight = hourHeight * (endHour - firstHour) + 22.dp
-    val gutter = 52.dp
+    val gutter = 46.dp
     val dayHeader = 48.dp
     val currentZoom by rememberUpdatedState(onZoom)
     var lastZoom by remember { mutableFloatStateOf(zoom) }
@@ -187,7 +191,7 @@ private fun ScheduleGrid(
         Modifier.fillMaxSize().clip(MaterialTheme.shapes.medium).background(colors.surfaceContainerLowest),
     ) {
         val viewportWidth = (maxWidth - gutter).coerceAtLeast(1.dp)
-        val dayWidth = if (dates.size == 1) viewportWidth else (viewportWidth / dates.size).coerceAtLeast(66.dp) * zoom
+        val dayWidth = if (dates.size == 1) viewportWidth else (viewportWidth / dates.size).coerceAtLeast(60.dp) * zoom
         val gridWidth = dayWidth * dates.size
         val density = LocalDensity.current
         val center = with(density) {
@@ -281,6 +285,7 @@ private fun ScheduleGrid(
                                     LessonTile(slot.lesson,
                                         Modifier.offset(x = lane * slot.lane, y = top).width(lane).height(span)
                                             .padding(horizontal = 1.dp, vertical = 1.dp),
+                                        compact = lane < 100.dp,
                                         showTime = lane >= 106.dp && span >= 46.dp,
                                         showRoom = lane >= 106.dp && span >= 54.dp,
                                         onClick = { onLesson(slot.lesson) })
@@ -303,16 +308,31 @@ private fun ScheduleGrid(
 }
 
 @Composable
-private fun LessonTile(lesson: ScheduledLesson, modifier: Modifier, showTime: Boolean, showRoom: Boolean, onClick: () -> Unit) {
+private fun LessonTile(
+    lesson: ScheduledLesson,
+    modifier: Modifier,
+    compact: Boolean,
+    showTime: Boolean,
+    showRoom: Boolean,
+    onClick: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
     val canceled = lesson.status == "Annulé"
     val tint = SubjectColors[Math.floorMod(lesson.subject.lowercase(Locale.ROOT).hashCode(), SubjectColors.size)]
     val background = if (canceled) colors.errorContainer else lerp(colors.surfaceContainerHigh, tint, 0.22f)
     val foreground = if (canceled) colors.onErrorContainer else colors.onSurface
-    Surface(onClick = onClick, color = background, contentColor = foreground, shape = RoundedCornerShape(5.dp), modifier = modifier) {
+    val label = if (compact && lesson.subject == lesson.subject.uppercase(Locale.FRANCE)) {
+        lesson.subject.lowercase(Locale.FRANCE).replaceFirstChar { it.titlecase(Locale.FRANCE) }
+    } else lesson.subject
+    val tileDescription = listOf(lesson.subject, lesson.hours, lesson.status, lesson.room).filter(String::isNotBlank).joinToString(", ")
+    val titleStyle = if (compact) MaterialTheme.typography.labelSmall.copy(
+        lineBreak = LineBreak.Paragraph, hyphens = Hyphens.Auto, localeList = LocaleList("fr-FR"),
+    ) else MaterialTheme.typography.labelMedium
+    Surface(onClick = onClick, color = background, contentColor = foreground, shape = RoundedCornerShape(5.dp),
+        modifier = modifier.semantics { contentDescription = tileDescription }) {
         Column(Modifier.fillMaxSize().clip(RoundedCornerShape(5.dp)).padding(horizontal = 4.dp, vertical = 2.dp)) {
             if (showTime) Text(lesson.hours, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(lesson.subject, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
+            Text(label, style = titleStyle, fontWeight = FontWeight.Bold,
                 maxLines = if (canceled || showRoom && lesson.room.isNotBlank()) 1 else if (showTime) 2 else 3,
                 overflow = TextOverflow.Ellipsis)
             if (canceled || showRoom && lesson.room.isNotBlank()) {
