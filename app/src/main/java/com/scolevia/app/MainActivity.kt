@@ -377,18 +377,6 @@ private fun PrimaryAction(label: String, enabled: Boolean, onClick: () -> Unit, 
 }
 
 @Composable
-internal fun Loading(label: String) {
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-    }
-}
-
-@Composable
 internal fun ErrorMessage(code: String) {
     val message = when (code) {
         "url" -> "Saisis l’adresse HTTPS de ton établissement ou de ton espace PRONOTE."

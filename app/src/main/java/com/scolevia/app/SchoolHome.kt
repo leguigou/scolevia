@@ -319,12 +319,11 @@ private fun SchoolHeader(
                         IconButton(onClick = openNotifications) {
                             Icon(Icons.Outlined.NotificationsNone, "Notifications")
                         }
-                        IconButton(onClick = refresh, enabled = !state.busy) {
-                            if (state.busy) {
-                                CircularProgressIndicator(Modifier.size(20.dp), color = brand.onHeader, strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Outlined.Refresh, "Actualiser")
-                            }
+                        IconButton(
+                            onClick = refresh, enabled = !state.busy,
+                            colors = IconButtonDefaults.iconButtonColors(disabledContentColor = brand.headerDetail.copy(alpha = 0.55f)),
+                        ) {
+                            Icon(Icons.Outlined.Refresh, "Actualiser")
                         }
                     }
                     Row(

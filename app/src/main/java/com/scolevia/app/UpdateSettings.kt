@@ -165,13 +165,9 @@ internal fun UpdateDialog(state: UpdateState, model: UpdateViewModel, close: () 
                     Text("Source · ${result.source.nameForDisplay}", style = MaterialTheme.typography.bodySmall)
                 }
                 if (state.downloading) {
-                    val progress = state.progress
-                    if (progress == null) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                    } else {
-                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                    }
-                    Text(if (progress == null) "Téléchargement…" else "Téléchargement · ${(progress * 100).toInt()} %")
+                    UpdateDownloadProgress(state.progress)
+                } else if (state.file != null && state.message == null) {
+                    Text("Prête à installer", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                 }
                 state.message?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 if (!notifications) {
