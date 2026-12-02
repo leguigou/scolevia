@@ -3,4 +3,11 @@
     <style name="Theme.Scolevia" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">#F3F8F5</item>
     </style>
+    <style name="Theme.Scolevia.Scanner" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#06192C</item>
+        <item name="android:statusBarColor">#06192C</item>
+        <item name="android:navigationBarColor">#06192C</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
 </resources>

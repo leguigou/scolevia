@@ -161,7 +161,7 @@ private fun ScoleviaApp(
     val scan: () -> Unit = {
         scanner.launch(
             ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                .setPrompt("Place le QR code PRONOTE dans le cadre")
+                .setCaptureActivity(QrScanActivity::class.java).setOrientationLocked(false)
                 .setBeepEnabled(false).setBarcodeImageEnabled(false),
         )
     }
