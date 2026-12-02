@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="qr_scan_title">Scanner le QR code</string>
+    <string name="qr_scan_close">Fermer le scanner</string>
+    <string name="qr_scan_hint">Place le QR code PRONOTE dans le cadre.</string>
+</resources>
