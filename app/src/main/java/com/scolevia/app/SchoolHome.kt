@@ -50,6 +50,7 @@ import java.util.Locale
 
 private val HeaderDate = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRANCE)
 private val DueDate = DateTimeFormatter.ofPattern("d MMM", Locale.FRANCE)
+private val LessonTime = DateTimeFormatter.ofPattern("HH:mm", Locale.FRANCE)
 private val MenuSections = listOf(Section.Home, Section.Schedule, Section.Homework, Section.Grades)
 
 private val Section.icon: ImageVector
@@ -82,7 +83,7 @@ internal fun SchoolNavigation(
     }
     ModalNavigationDrawer(
         drawerState = drawer,
-        gesturesEnabled = !state.busy,
+        gesturesEnabled = !state.busy && state.section != Section.Schedule,
         drawerContent = {
             ModalDrawerSheet(
                 drawerState = drawer,
@@ -304,7 +305,7 @@ private fun HomeContent(
     val today = LocalDate.now()
     val todayLessons = overview.flatMap { child ->
         child.schedule.orEmpty().filter { it.date == today }.map { child.learner to it }
-    }.sortedBy { it.second.time }
+    }.sortedBy { it.second.start }
     val canceled = todayLessons.firstOrNull { it.second.status == "Annulé" }
     val topLessons = todayLessons.filter { it.second.status != "Annulé" }.take(2)
     val latestGrades = overview.flatMap { child ->
@@ -380,7 +381,7 @@ private fun HomeContent(
                             if (index > 0) PreviewDivider()
                             PreviewLine(
                                 label = entry.subject,
-                                date = entry.time.substringBefore('–').trim(),
+                                date = entry.start?.format(LessonTime).orEmpty(),
                                 learner = learner.shortName().takeIf { showNames },
                                 open = { model.show(Section.Schedule, learner) },
                             )

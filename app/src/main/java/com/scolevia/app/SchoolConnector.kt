@@ -1,6 +1,9 @@
 package com.scolevia.app
 
 import java.time.LocalDate
+import java.time.LocalTime
+import java.time.DayOfWeek
+import java.time.temporal.TemporalAdjusters
 
 
 enum class Role(val key: String, val label: String) {
@@ -26,16 +29,30 @@ data class AgendaEntry(
     val status: String,
 )
 
+data class ScheduledLesson(
+    val date: LocalDate,
+    val subject: String,
+    val start: LocalTime?,
+    val end: LocalTime?,
+    val room: String,
+    val teacher: String,
+    val group: String,
+    val status: String,
+)
+
+internal fun LocalDate.schoolWeekStart(): LocalDate = with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+
 data class LearnerOverview(
     val learner: Learner,
     val grades: List<Grade>?,
     val homework: List<AgendaEntry>?,
-    val schedule: List<AgendaEntry>?,
+    val schedule: List<ScheduledLesson>?,
 )
 
 sealed interface SchoolContent {
     data class Grades(val periods: List<Period>, val selected: String?, val items: List<Grade>) : SchoolContent
     data class Agenda(val items: List<AgendaEntry>) : SchoolContent
+    data class Schedule(val start: LocalDate, val lessons: List<ScheduledLesson>) : SchoolContent
 }
 
 class ConnectionIssue(val code: String) : Exception()
@@ -44,6 +61,6 @@ interface SchoolConnector {
     suspend fun demo(role: Role): List<Learner>
     suspend fun signIn(role: Role, url: String, username: String, password: String, accountPin: String): List<Learner>
     suspend fun pair(role: Role, qr: String, pin: String, accountPin: String, deviceId: String): List<Learner>
-    suspend fun read(section: Section, childId: String, period: String?): SchoolContent
+    suspend fun read(section: Section, childId: String, period: String?, scheduleDate: LocalDate? = null): SchoolContent
     suspend fun disconnect()
 }
