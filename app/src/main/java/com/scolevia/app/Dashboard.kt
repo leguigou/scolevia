@@ -129,10 +129,9 @@ private fun GradeSort(bySubject: Boolean, onSort: (Boolean) -> Unit) {
 private fun AverageLine(average: GradeAverage, learner: Learner?, colors: Map<String, Int>) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (learner != null) LearnerAvatar(learner, colors[learner.avatarKey] ?: 0, 24.dp)
-        val scale = if (average.outOf.isBlank()) "" else "/${average.outOf}"
         val labels = listOfNotNull(
-            average.student.takeIf(String::isNotBlank)?.let { "Élève $it$scale" },
-            average.group.takeIf(String::isNotBlank)?.let { "Classe $it$scale" },
+            average.student.takeIf(String::isNotBlank)?.let { "Élève ${it.withAverageScale(average.outOf)}" },
+            average.group.takeIf(String::isNotBlank)?.let { "Classe ${it.withAverageScale(average.outOf)}" },
         )
         Text(labels.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -181,8 +180,7 @@ internal fun GradeRow(grade: Grade, learner: Learner?, colors: Map<String, Int>,
             if (grade.title.isNotBlank()) Text(grade.title, style = MaterialTheme.typography.bodyMedium)
             Text(grade.date.format(ShortDate), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (grade.classAverage.isNotBlank()) {
-                val scale = if (grade.outOf.isBlank()) "" else "/${grade.outOf}"
-                Text("Moyenne de la classe ${grade.classAverage}$scale", style = MaterialTheme.typography.bodySmall,
+                Text("Moyenne de la classe ${grade.classAverage.withAverageScale(grade.outOf)}", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

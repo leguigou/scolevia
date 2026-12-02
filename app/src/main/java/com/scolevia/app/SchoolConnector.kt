@@ -31,6 +31,10 @@ data class Grade(
 data class GradeAverage(val student: String, val group: String, val outOf: String = "") {
     val available get() = student.isNotBlank() || group.isNotBlank()
 }
+
+internal fun String.withAverageScale(scale: String): String =
+    if (isBlank() || scale.isBlank() || scale.trim().replace(',', '.').toDoubleOrNull() == 20.0) this else "$this/$scale"
+
 data class GradeDiscipline(val id: String, val name: String, val average: GradeAverage, val coefficient: String)
 data class AgendaEntry(
     val date: LocalDate,

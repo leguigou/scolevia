@@ -17,10 +17,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.intl.LocaleList
+import androidx.compose.ui.text.style.Hyphens
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import java.text.Collator
 import java.util.Locale
+
+private const val DisciplineWidth = 1.85f
+private const val CoefficientWidth = 0.6f
+private const val AverageWidth = 1.15f
 
 internal fun LazyListScope.disciplineResults(
     results: List<Pair<Learner?, SchoolContent.Grades>>,
@@ -78,10 +85,9 @@ private fun DisciplineColumns() {
     val style = MaterialTheme.typography.labelMedium
     Row(Modifier.fillMaxWidth().background(scheme.secondaryContainer).padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text("Discipline", Modifier.weight(1.7f), style = style, color = scheme.onSecondaryContainer)
-        Text("Coeff.", Modifier.weight(0.55f), textAlign = TextAlign.End, style = style, color = scheme.onSecondaryContainer)
-        Text("Élève", Modifier.weight(0.88f), textAlign = TextAlign.End, style = style, color = scheme.onSecondaryContainer)
-        Text("Classe", Modifier.weight(0.88f), textAlign = TextAlign.End, style = style, color = scheme.onSecondaryContainer)
+        Text("Discipline", Modifier.weight(DisciplineWidth), style = style, color = scheme.onSecondaryContainer)
+        Text("Coeff.", Modifier.weight(CoefficientWidth), textAlign = TextAlign.End, style = style, color = scheme.onSecondaryContainer)
+        Text("Moyenne", Modifier.weight(AverageWidth), textAlign = TextAlign.End, style = style, color = scheme.onSecondaryContainer)
     }
 }
 
@@ -103,26 +109,38 @@ private fun DisciplineEntry(
     HorizontalDivider(color = scheme.outlineVariant)
     Row(Modifier.fillMaxWidth().then(background).then(interaction).heightIn(min = 48.dp)
         .padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1.7f).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium)
+        Row(Modifier.weight(DisciplineWidth).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyMedium.copy(
+                lineBreak = LineBreak.Paragraph, hyphens = Hyphens.Auto, localeList = LocaleList("fr-FR")))
             if (expandable) Icon(if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
                 null, Modifier.size(15.dp), tint = scheme.onSurfaceVariant)
         }
-        if (total) Spacer(Modifier.weight(0.55f)) else NumericCell(coefficient, "Coefficient", Modifier.weight(0.55f))
-        NumericCell(average.student.withScale(average.outOf), "Moyenne de l’élève", Modifier.weight(0.88f),
-            emphasize = total && average.student.isNotBlank())
-        NumericCell(average.group.withScale(average.outOf), "Moyenne de la classe", Modifier.weight(0.88f))
+        if (total) Spacer(Modifier.weight(CoefficientWidth)) else NumericCell(coefficient, "Coefficient", Modifier.weight(CoefficientWidth))
+        Column(Modifier.weight(AverageWidth).padding(start = 4.dp), horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            NumericCell(average.student.withAverageScale(average.outOf), "Moyenne de l’élève", Modifier.fillMaxWidth(),
+                primary = true, highlight = total)
+            if (average.group.isNotBlank()) {
+                val value = average.group.withAverageScale(average.outOf)
+                Text("Classe $value", Modifier.clearAndSetSemantics { contentDescription = "Moyenne de la classe $value" },
+                    textAlign = TextAlign.End, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            }
+        }
     }
 }
 
 @Composable
-private fun NumericCell(value: String, description: String, modifier: Modifier, emphasize: Boolean = false) {
+private fun NumericCell(value: String, description: String, modifier: Modifier, primary: Boolean = false, highlight: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
+    val style = if (primary) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall
     Text(value.ifBlank { "—" }, modifier.padding(start = 3.dp).clearAndSetSemantics {
         contentDescription = "$description ${value.ifBlank { "indisponible" }}"
-    }, textAlign = TextAlign.End, style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-        color = if (emphasize) scheme.primary else scheme.onSurfaceVariant,
-        fontWeight = if (emphasize) FontWeight.Bold else FontWeight.Normal)
+    }, textAlign = TextAlign.End, style = style.copy(fontFeatureSettings = "tnum"),
+        color = when {
+            value.isBlank() -> scheme.onSurfaceVariant
+            highlight -> scheme.primary
+            primary -> scheme.onSurface
+            else -> scheme.onSurfaceVariant
+        },
+        fontWeight = if (primary && value.isNotBlank()) FontWeight.Bold else FontWeight.Normal)
 }
-
-private fun String.withScale(scale: String): String = if (isBlank() || scale.isBlank()) this else "$this/$scale"

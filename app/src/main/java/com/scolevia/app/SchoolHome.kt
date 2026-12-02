@@ -335,10 +335,10 @@ private fun SchoolHeader(
                             val label = LocalDate.now().format(HeaderDate).replaceFirstChar { it.titlecase(Locale.FRANCE) }
                             Text(label, Modifier.weight(1f).padding(end = 4.dp), style = MaterialTheme.typography.bodyMedium,
                                 color = brand.headerDetail, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            AvatarFilters(state, onAvatar, Modifier.widthIn(max = 144.dp))
                         } else {
-                            AvatarFilters(state, onAvatar, Modifier.weight(1f))
+                            Spacer(Modifier.weight(1f))
                         }
+                        AvatarFilters(state, onAvatar, Modifier.widthIn(max = 144.dp))
                     }
                 }
             }
