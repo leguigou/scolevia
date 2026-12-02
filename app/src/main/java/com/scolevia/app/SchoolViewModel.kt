@@ -165,7 +165,7 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
     }
 
     private suspend fun preview(section: Section, learner: Learner): SchoolContent? =
-        available { connector.read(section, learner.id, null) }
+        available { connector.read(section, learner.id, null, includeGradeReport = false) }
 
     private suspend fun available(read: suspend () -> SchoolContent): SchoolContent? =
         try {
