@@ -367,7 +367,7 @@ private fun HomeContent(
         child.grades.orEmpty().map { child.learner to it }
     }.sortedByDescending { it.second.received }.take(2)
     val homework = overview.flatMap { child ->
-        child.homework.orEmpty().filter { it.status != "Fait" }.map { child.learner to it }
+        child.homework.orEmpty().filterNot(AgendaEntry::done).map { child.learner to it }
     }.sortedBy { it.second.date }.take(2)
 
     LazyColumn(

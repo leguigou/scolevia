@@ -11,22 +11,22 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val ShortDate = DateTimeFormatter.ofPattern("d MMM", Locale.FRANCE)
-private val LongDate = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRANCE)
 
 @Composable
 internal fun Dashboard(state: SchoolState, model: SchoolViewModel, modifier: Modifier) {
     val session = state.session ?: return
     if (state.section == Section.Schedule) {
         ScheduleScreen(state, model, modifier)
+        return
+    }
+    if (state.section == Section.Homework) {
+        HomeworkScreen(state, model, modifier)
         return
     }
     val listState = rememberLazyListState()
@@ -47,31 +47,7 @@ internal fun Dashboard(state: SchoolState, model: SchoolViewModel, modifier: Mod
                     expandedDiscipline) { expandedDiscipline = it }
                 is SchoolContent.FamilyGrades -> gradeResults(content.children, state, model, bySubject, { bySubject = it },
                     expandedDiscipline) { expandedDiscipline = it }
-                is SchoolContent.Agenda -> {
-                    item {
-                        Text(
-                            "Aujourd’hui et les six prochains jours",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(bottom = 10.dp),
-                        )
-                    }
-                    if (content.items.isEmpty()) item {
-                        EmptyList("Aucun devoir sur cette période.")
-                    }
-                    content.items.groupBy { it.date }.forEach { (date, entries) ->
-                        item {
-                            Text(
-                                date.format(LongDate).replaceFirstChar { it.titlecase(Locale.FRANCE) },
-                                color = MaterialTheme.colorScheme.primary,
-                                style = MaterialTheme.typography.titleMedium,
-                                modifier = Modifier.padding(top = 14.dp, bottom = 2.dp).semantics { heading() },
-                            )
-                        }
-                        items(entries) { entry -> AgendaRow(entry, state.avatarColors) }
-                    }
-                }
-                is SchoolContent.Schedule, null -> Unit
+                is SchoolContent.Agenda, is SchoolContent.Schedule, null -> Unit
             }
         }
     }
@@ -204,23 +180,7 @@ internal fun GradeRow(grade: Grade, learner: Learner?, colors: Map<String, Int>,
 }
 
 @Composable
-private fun AgendaRow(entry: AgendaEntry, colors: Map<String, Int>) {
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(top = 7.dp))
-    Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            entry.learner?.let { LearnerAvatar(it, colors[it.avatarKey] ?: 0, 26.dp) }
-            Text(entry.subject, style = MaterialTheme.typography.titleMedium)
-        }
-        if (entry.detail.isNotBlank()) Text(entry.detail, style = MaterialTheme.typography.bodyMedium)
-        val metadata = listOf(entry.time, entry.status).filter { it.isNotBlank() }.joinToString(" · ")
-        if (metadata.isNotBlank()) {
-            Text(metadata, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-private fun EmptyList(message: String) {
+internal fun EmptyList(message: String) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainer,
         shape = MaterialTheme.shapes.medium,

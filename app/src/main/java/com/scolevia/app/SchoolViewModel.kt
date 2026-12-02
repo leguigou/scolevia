@@ -29,6 +29,7 @@ data class SchoolState(
 class SchoolViewModel(private val application: Application) : AndroidViewModel(application) {
     private val connector: SchoolConnector = PronoteConnector()
     private val avatarSettings = application.getSharedPreferences("avatars", 0)
+    private val homeworkSettings = application.getSharedPreferences("homework", 0)
     private val mutableState = MutableStateFlow(SchoolState())
     val state = mutableState.asStateFlow()
 
@@ -103,6 +104,20 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         launch(current) { load() }
     }
 
+    fun setHomeworkDone(entry: AgendaEntry, done: Boolean) {
+        val current = mutableState.value
+        val content = current.content as? SchoolContent.Agenda ?: return
+        if (current.busy || entry.completionKey.isBlank() || content.items.none { it.completionKey == entry.completionKey }) return
+        homeworkSettings.edit().putBoolean(entry.completionKey, done).apply()
+        fun update(items: List<AgendaEntry>) = items.map {
+            if (it.completionKey == entry.completionKey) it.copy(done = done) else it
+        }
+        mutableState.value = current.copy(
+            content = SchoolContent.Agenda(update(content.items)),
+            overview = current.overview?.map { child -> child.copy(homework = child.homework?.let(::update)) },
+        )
+    }
+
     fun clearError() {
         if (!mutableState.value.busy) mutableState.value = mutableState.value.copy(error = null)
     }
@@ -135,7 +150,7 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
                 LearnerOverview(
                     learner = learner,
                     grades = (preview(Section.Grades, learner) as? SchoolContent.Grades)?.items,
-                    homework = (preview(Section.Homework, learner) as? SchoolContent.Agenda)?.items,
+                    homework = (preview(Section.Homework, learner) as? SchoolContent.Agenda)?.items?.let { prepareHomework(it, learner) },
                     schedule = (preview(Section.Schedule, learner) as? SchoolContent.Schedule)?.lessons,
                 )
             }
@@ -144,7 +159,9 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         }
         val children = current.learner?.let(::listOf) ?: session.learners
         val content = if (children.size == 1) {
-            connector.read(current.section, children[0].id, current.period, current.scheduleDate)
+            val child = children.single()
+            val result = connector.read(current.section, child.id, current.period, current.scheduleDate)
+            if (result is SchoolContent.Agenda) SchoolContent.Agenda(prepareHomework(result.items, child)) else result
         } else {
             val results = children.mapNotNull { child ->
                 available { connector.read(current.section, child.id, current.period, current.scheduleDate) }?.let { child to it }
@@ -153,7 +170,7 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
             when (current.section) {
                 Section.Grades -> SchoolContent.FamilyGrades(results.map { (child, data) -> child to data as SchoolContent.Grades })
                 Section.Homework -> SchoolContent.Agenda(results.flatMap { (child, data) ->
-                    (data as SchoolContent.Agenda).items.map { it.copy(learner = child) }
+                    prepareHomework((data as SchoolContent.Agenda).items, child).map { it.copy(learner = child) }
                 }.sortedBy(AgendaEntry::date))
                 Section.Schedule -> SchoolContent.Schedule(current.scheduleDate.schoolWeekStart(), results.flatMap { (child, data) ->
                     (data as SchoolContent.Schedule).lessons.map { it.copy(learner = child) }
@@ -162,6 +179,12 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
             }
         }
         mutableState.value = mutableState.value.copy(content = content)
+    }
+
+    private fun prepareHomework(items: List<AgendaEntry>, learner: Learner): List<AgendaEntry> = items.map { entry ->
+        val identity = entry.id.ifBlank { listOf(entry.date.toString(), entry.subject, entry.detail).joinToString("\u0000") }
+        val key = digest("SHA-256", "${learner.avatarKey}\u0000$identity".toByteArray()).hex()
+        entry.copy(completionKey = key, done = homeworkSettings.getBoolean(key, entry.done))
     }
 
     private suspend fun preview(section: Section, learner: Learner): SchoolContent? =

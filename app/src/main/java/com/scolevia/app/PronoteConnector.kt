@@ -186,7 +186,7 @@ class PronoteConnector : SchoolConnector {
             val day = date(item.value("PourLe"))?.takeIf { it in today..end } ?: return@mapNotNull null
             AgendaEntry(day, item.wrapped("Matiere").optString("L"),
                 Html.fromHtml(item.value("descriptif"), Html.FROM_HTML_MODE_COMPACT).toString().trim(),
-                "", if (item.optBoolean("TAFFait")) "Fait" else "")
+                item.optString("N"), item.optBoolean("TAFFait"))
         }.sortedBy(AgendaEntry::date)
         return SchoolContent.Agenda(items)
     }
