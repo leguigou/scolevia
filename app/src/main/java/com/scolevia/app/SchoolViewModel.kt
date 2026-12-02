@@ -48,7 +48,7 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
             connector.pair(role, qr, pin, accountPin, deviceId)
         }
 
-    fun show(section: Section, learner: Learner? = null, period: String? = null) {
+    fun show(section: Section, learner: Learner? = null, period: String? = null, scheduleDate: LocalDate? = null) {
         val current = mutableState.value
         if (current.busy || current.session == null) return
         if (section == Section.Home) {
@@ -60,7 +60,7 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
             }
             return
         }
-        val date = if (current.section == Section.Schedule) current.scheduleDate else LocalDate.now()
+        val date = scheduleDate ?: if (current.section == Section.Schedule) current.scheduleDate else LocalDate.now()
         launch(current.copy(learner = learner ?: current.learner, section = section, period = period, scheduleDate = date, content = null)) {
             load()
         }
