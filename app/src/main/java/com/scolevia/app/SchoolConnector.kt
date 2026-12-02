@@ -40,9 +40,10 @@ data class AgendaEntry(
     val date: LocalDate,
     val subject: String,
     val detail: String,
-    val time: String,
-    val status: String,
+    val id: String,
+    val done: Boolean,
     val learner: Learner? = null,
+    val completionKey: String = "",
 )
 
 data class ScheduledLesson(
