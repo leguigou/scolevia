@@ -1,5 +1,6 @@
 package com.scolevia.app
 
+import android.graphics.Bitmap
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.DayOfWeek
@@ -18,15 +19,25 @@ enum class Section(val key: String, val label: String) {
     Schedule("schedule", "Emploi du temps"),
 }
 
-data class Learner(val id: String, val name: String, val group: String, val school: String)
+data class Learner(
+    val id: String, val name: String, val group: String, val school: String,
+    val firstName: String, val avatarKey: String, val photo: Bitmap? = null,
+)
 data class Period(val id: String, val name: String)
-data class Grade(val date: LocalDate, val subject: String, val title: String, val value: String, val outOf: String)
+data class Grade(
+    val date: LocalDate, val subject: String, val title: String, val value: String, val outOf: String,
+    val classAverage: String = "", val received: LocalDate = date,
+)
+data class GradeAverage(val student: String, val group: String, val outOf: String = "") {
+    val available get() = student.isNotBlank() || group.isNotBlank()
+}
 data class AgendaEntry(
     val date: LocalDate,
     val subject: String,
     val detail: String,
     val time: String,
     val status: String,
+    val learner: Learner? = null,
 )
 
 data class ScheduledLesson(
@@ -38,6 +49,7 @@ data class ScheduledLesson(
     val teacher: String,
     val group: String,
     val status: String,
+    val learner: Learner? = null,
 )
 
 internal fun LocalDate.schoolWeekStart(): LocalDate = with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
@@ -50,7 +62,12 @@ data class LearnerOverview(
 )
 
 sealed interface SchoolContent {
-    data class Grades(val periods: List<Period>, val selected: String?, val items: List<Grade>) : SchoolContent
+    data class Grades(
+        val periods: List<Period>, val selected: String?, val items: List<Grade>,
+        val overall: GradeAverage = GradeAverage("", ""),
+        val subjects: Map<String, GradeAverage> = emptyMap(),
+    ) : SchoolContent
+    data class FamilyGrades(val children: List<Pair<Learner, Grades>>) : SchoolContent
     data class Agenda(val items: List<AgendaEntry>) : SchoolContent
     data class Schedule(val start: LocalDate, val lessons: List<ScheduledLesson>) : SchoolContent
 }
