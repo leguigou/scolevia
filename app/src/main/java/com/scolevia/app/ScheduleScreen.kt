@@ -137,7 +137,7 @@ internal fun ScheduleScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(lesson.date.format(FullDay).replaceFirstChar { it.titlecase(Locale.FRANCE) })
                     Text(lesson.hours.ifBlank { "Horaire indisponible" })
-                    lesson.learner?.let { Text(it.firstName) }
+                    lesson.learner?.let { LearnerAvatar(it, state.avatarColors[it.avatarKey] ?: 0, 28.dp) }
                     if (lesson.room.isNotBlank()) Text("Salle · ${lesson.room}")
                     if (lesson.teacher.isNotBlank()) Text("Enseignant · ${lesson.teacher}")
                     if (lesson.group.isNotBlank()) Text("Groupe · ${lesson.group}")
@@ -360,7 +360,7 @@ private fun LessonTile(
         Column(Modifier.fillMaxSize().clip(RoundedCornerShape(5.dp)).padding(horizontal = 4.dp, vertical = 2.dp)) {
             if (showTime) Text(lesson.hours, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                lesson.learner?.let { LearnerAvatar(it, avatarColors[it.avatarKey] ?: 0, if (compact) 15.dp else 20.dp) }
+                lesson.learner?.let { LearnerAvatar(it, avatarColors[it.avatarKey] ?: 0, if (compact) 15.dp else 20.dp, describe = false) }
                 Text(label, style = titleStyle, fontWeight = FontWeight.Bold,
                     maxLines = if (canceled || showRoom && lesson.room.isNotBlank()) 1 else if (showTime) 2 else 3,
                     overflow = TextOverflow.Ellipsis)

@@ -53,7 +53,7 @@ internal fun AvatarFilters(state: SchoolState, onToggle: (Learner) -> Unit, modi
                         if (selected) ink else ink.copy(alpha = 0.26f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    LearnerAvatar(child, state.avatarColors[child.avatarKey] ?: 0, 32.dp)
+                    LearnerAvatar(child, state.avatarColors[child.avatarKey] ?: 0, 32.dp, describe = false)
                 }
             }
         }
@@ -61,10 +61,11 @@ internal fun AvatarFilters(state: SchoolState, onToggle: (Learner) -> Unit, modi
 }
 
 @Composable
-internal fun LearnerAvatar(learner: Learner, color: Int, size: Dp) {
+internal fun LearnerAvatar(learner: Learner, color: Int, size: Dp, describe: Boolean = true) {
     val tone = tones[Math.floorMod(color, tones.size)]
     val photo = learner.photo
-    Box(Modifier.size(size).clip(CircleShape).background(tone.background), contentAlignment = Alignment.Center) {
+    val description = if (describe) Modifier.semantics { contentDescription = learner.name } else Modifier
+    Box(Modifier.size(size).clip(CircleShape).background(tone.background).then(description), contentAlignment = Alignment.Center) {
         if (photo != null) {
             Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         } else {
@@ -85,7 +86,7 @@ internal fun AvatarSettings(state: SchoolState, onColor: (Learner, Int) -> Unit,
                 state.session?.learners.orEmpty().filter { it.photo == null }.forEach { learner ->
                     val selected = Math.floorMod(state.avatarColors[learner.avatarKey] ?: 0, tones.size)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        LearnerAvatar(learner, selected, 32.dp)
+                        LearnerAvatar(learner, selected, 32.dp, describe = false)
                         Text(learner.name, style = MaterialTheme.typography.bodyMedium)
                     }
                     Row(Modifier.horizontalScroll(rememberScrollState())) {
