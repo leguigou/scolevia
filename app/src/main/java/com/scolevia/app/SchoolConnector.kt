@@ -26,11 +26,12 @@ data class Learner(
 data class Period(val id: String, val name: String)
 data class Grade(
     val date: LocalDate, val subject: String, val title: String, val value: String, val outOf: String,
-    val classAverage: String = "", val received: LocalDate = date,
+    val classAverage: String = "", val received: LocalDate = date, val subjectId: String = "",
 )
 data class GradeAverage(val student: String, val group: String, val outOf: String = "") {
     val available get() = student.isNotBlank() || group.isNotBlank()
 }
+data class GradeDiscipline(val id: String, val name: String, val average: GradeAverage, val coefficient: String)
 data class AgendaEntry(
     val date: LocalDate,
     val subject: String,
@@ -65,7 +66,7 @@ sealed interface SchoolContent {
     data class Grades(
         val periods: List<Period>, val selected: String?, val items: List<Grade>,
         val overall: GradeAverage = GradeAverage("", ""),
-        val subjects: Map<String, GradeAverage> = emptyMap(),
+        val disciplines: List<GradeDiscipline> = emptyList(),
     ) : SchoolContent
     data class FamilyGrades(val children: List<Pair<Learner, Grades>>) : SchoolContent
     data class Agenda(val items: List<AgendaEntry>) : SchoolContent
@@ -78,6 +79,9 @@ interface SchoolConnector {
     suspend fun demo(role: Role): List<Learner>
     suspend fun signIn(role: Role, url: String, username: String, password: String, accountPin: String): List<Learner>
     suspend fun pair(role: Role, qr: String, pin: String, accountPin: String, deviceId: String): List<Learner>
-    suspend fun read(section: Section, childId: String, period: String?, scheduleDate: LocalDate? = null): SchoolContent
+    suspend fun read(
+        section: Section, childId: String, period: String?, scheduleDate: LocalDate? = null,
+        includeGradeReport: Boolean = true,
+    ): SchoolContent
     suspend fun disconnect()
 }

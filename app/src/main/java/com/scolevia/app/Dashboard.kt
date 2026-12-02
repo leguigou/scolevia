@@ -17,7 +17,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
-import java.text.Collator
 import java.util.Locale
 
 private val ShortDate = DateTimeFormatter.ofPattern("d MMM", Locale.FRANCE)
@@ -32,6 +31,7 @@ internal fun Dashboard(state: SchoolState, model: SchoolViewModel, modifier: Mod
     }
     val listState = rememberLazyListState()
     var bySubject by rememberSaveable { mutableStateOf(false) }
+    var expandedDiscipline by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(state.learner?.id, state.section, state.period, bySubject) { listState.scrollToItem(0) }
     LazyColumn(
         modifier = modifier,
@@ -43,8 +43,10 @@ internal fun Dashboard(state: SchoolState, model: SchoolViewModel, modifier: Mod
             state.busy -> item { Loading("Chargement depuis PRONOTE…") }
             state.error != null -> item { DashboardError(state.error, model) }
             else -> when (val content = state.content) {
-                is SchoolContent.Grades -> gradeResults(listOf(null to content), state, model, bySubject) { bySubject = it }
-                is SchoolContent.FamilyGrades -> gradeResults(content.children, state, model, bySubject) { bySubject = it }
+                is SchoolContent.Grades -> gradeResults(listOf(null to content), state, model, bySubject, { bySubject = it },
+                    expandedDiscipline) { expandedDiscipline = it }
+                is SchoolContent.FamilyGrades -> gradeResults(content.children, state, model, bySubject, { bySubject = it },
+                    expandedDiscipline) { expandedDiscipline = it }
                 is SchoolContent.Agenda -> {
                     item {
                         Text(
@@ -81,6 +83,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.gradeResults(
     model: SchoolViewModel,
     bySubject: Boolean,
     onSort: (Boolean) -> Unit,
+    expanded: String?,
+    onExpand: (String?) -> Unit,
 ) {
     val periods = results.flatMap { it.second.periods }.distinctBy { it.name }
     val names = results.mapNotNull { (_, data) -> data.periods.firstOrNull { it.id == data.selected }?.name }.distinct()
@@ -91,6 +95,10 @@ private fun androidx.compose.foundation.lazy.LazyListScope.gradeResults(
         }
     }
     item { GradeSort(bySubject, onSort) }
+    if (bySubject) {
+        disciplineResults(results, state.avatarColors, expanded, onExpand)
+        return
+    }
     val averages = results.filter { it.second.overall.available }
     if (averages.isNotEmpty()) item {
         Surface(color = MaterialTheme.colorScheme.surfaceContainer, shape = MaterialTheme.shapes.medium) {
@@ -100,20 +108,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.gradeResults(
             }
         }
     }
-    if (bySubject) {
-        val groups = grades.groupBy { it.second.subject }
-        val subjects = (groups.keys + results.flatMap { it.second.subjects.keys }).sortedWith(Collator.getInstance(Locale.FRANCE))
-        subjects.forEach { subject ->
-            item {
-                Text(subject, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp).semantics { heading() })
-                results.forEach { (child, data) -> data.subjects[subject]?.let { AverageLine(it, child, state.avatarColors) } }
-            }
-            items(groups[subject].orEmpty()) { (child, grade) -> GradeRow(grade, child, state.avatarColors, showSubject = false) }
-        }
-    } else {
-        items(grades) { (child, grade) -> GradeRow(grade, child, state.avatarColors) }
-    }
+    items(grades) { (child, grade) -> GradeRow(grade, child, state.avatarColors) }
     if (grades.isEmpty()) item { EmptyList("Aucune note publiée pour cette période.") }
 }
 
@@ -125,7 +120,7 @@ private fun GradeSort(bySubject: Boolean, onSort: (Boolean) -> Unit) {
             Text("Récentes")
         }
         SegmentedButton(selected = bySubject, onClick = { onSort(true) }, shape = SegmentedButtonDefaults.itemShape(1, 2)) {
-            Text("Par matière")
+            Text("Disciplines")
         }
     }
 }
@@ -173,7 +168,7 @@ internal fun <T> ChoiceMenu(label: String, choices: List<T>, name: (T) -> String
 }
 
 @Composable
-private fun GradeRow(grade: Grade, learner: Learner?, colors: Map<String, Int>, showSubject: Boolean = true) {
+internal fun GradeRow(grade: Grade, learner: Learner?, colors: Map<String, Int>, showSubject: Boolean = true) {
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(top = 7.dp))
     Row(
         Modifier.fillMaxWidth().padding(vertical = 13.dp),
