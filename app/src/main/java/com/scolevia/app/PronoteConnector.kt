@@ -11,7 +11,6 @@ import org.json.JSONObject
 import java.io.IOException
 import java.time.LocalDate
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
@@ -60,14 +59,14 @@ class PronoteConnector : SchoolConnector {
         }
     }
 
-    override suspend fun read(section: Section, childId: String, period: String?): SchoolContent = run {
+    override suspend fun read(section: Section, childId: String, period: String?, scheduleDate: LocalDate?): SchoolContent = run {
         val session = active ?: throw ConnectionIssue("expired")
         val child = session.resources.firstOrNull { it.optString("N") == childId } ?: throw ConnectionIssue("child")
         val today = LocalDate.now()
         when (section) {
             Section.Grades -> grades(session, child, period, today)
             Section.Homework -> homework(session, child, today)
-            Section.Schedule -> schedule(session, child, today)
+            Section.Schedule -> schedule(session, child, (scheduleDate ?: today).schoolWeekStart())
             Section.Home -> error("The dashboard reads individual sections")
         }
     }
@@ -119,28 +118,35 @@ class PronoteConnector : SchoolConnector {
         return SchoolContent.Agenda(items)
     }
 
-    private fun schedule(session: PronoteSession, child: JSONObject, today: LocalDate): SchoolContent.Agenda {
-        val end = today.plusDays(6)
+    private fun schedule(session: PronoteSession, child: JSONObject, monday: LocalDate): SchoolContent.Schedule {
+        val firstMonday = date(session.general.value("PremierLundi")) ?: throw ConnectionIssue("unavailable")
+        if (monday < firstMonday) return SchoolContent.Schedule(monday, emptyList())
+        val end = monday.plusDays(6)
         val hours = session.general.array("ListeHeuresFin").objects()
-        val items = (week(session, today)..week(session, end)).flatMap { week ->
-            val payload = obj("ressource" to child, "Ressource" to child, "NumeroSemaine" to week, "numeroSemaine" to week,
-                "avecAbsencesEleve" to false, "avecConseilDeClasse" to true, "estEDTPermanence" to false,
-                "avecAbsencesRessource" to true, "avecDisponibilites" to true, "avecInfosPrefsGrille" to true)
-            session.call("PageEmploiDuTemps", payload, 16, child).array("ListeCours").objects()
-        }.mapNotNull { item ->
+        val week = week(session, monday)
+        val payload = obj("ressource" to child, "Ressource" to child, "NumeroSemaine" to week, "numeroSemaine" to week,
+            "avecAbsencesEleve" to false, "avecConseilDeClasse" to true, "estEDTPermanence" to false,
+            "avecAbsencesRessource" to true, "avecDisponibilites" to true, "avecInfosPrefsGrille" to true)
+        val items = session.call("PageEmploiDuTemps", payload, 16, child).array("ListeCours").objects().mapNotNull { item ->
             val start = item.value("DateDuCours")
-            val day = date(start)?.takeIf { it in today..end } ?: return@mapNotNull null
+            val day = date(start)?.takeIf { it in monday..end } ?: return@mapNotNull null
             val contents = item.array("ListeContenus").objects()
+            fun labels(kind: Int) = contents.filter { it.optInt("G") == kind }
+                .map { it.optString("L") }.filter(String::isNotBlank).distinct().joinToString(", ")
             val subject = contents.firstOrNull { it.optInt("G") == 16 }?.optString("L").orEmpty()
                 .ifBlank { item.optString("Statut").ifBlank { "Cours" } }
-            val room = contents.filter { it.optInt("G") == 17 }.joinToString(", ") { it.optString("L") }
-            val position = item.optInt("place") % (hours.size - 1).coerceAtLeast(1) + item.optInt("duree") - 1
+            val place = item.optInt("place", -1)
+            val duration = item.optInt("duree")
+            val position = if (place >= 0 && duration > 0 && hours.size > 1) place % (hours.size - 1) + duration - 1 else -1
             val finish = time(item.value("DateDuCoursFin"))
-                ?: hours.firstOrNull { it.optInt("G") == position }?.let { time(it.optString("L")) }
-            val times = listOfNotNull(time(start), finish).joinToString(" – ") { it.format(TimeLabel) }
-            AgendaEntry(day, subject, room, times, if (item.optBoolean("estAnnule")) "Annulé" else "")
-        }.sortedWith(compareBy(AgendaEntry::date, AgendaEntry::time))
-        return SchoolContent.Agenda(items)
+                ?: hours.firstOrNull { position >= 0 && it.optInt("G", -1) == position }?.let { time(it.optString("L")) }
+            val status = when {
+                item.optBoolean("estAnnule") -> "Annulé"
+                else -> item.optString("Statut")
+            }
+            ScheduledLesson(day, subject, time(start), finish, labels(17), labels(3), labels(2), status)
+        }.sortedWith(compareBy(ScheduledLesson::date, ScheduledLesson::start, ScheduledLesson::subject))
+        return SchoolContent.Schedule(monday, items)
     }
 
     private fun week(session: PronoteSession, today: LocalDate): Int {
@@ -192,7 +198,6 @@ class PronoteConnector : SchoolConnector {
         private val HexBlocks = Regex("([a-fA-F0-9]{32})+")
         private val DateParts = Regex("(\\d{1,2})/(\\d{1,2})/(\\d{2,4})")
         private val TimeParts = Regex("(\\d{1,2})[:h](\\d{1,2})")
-        private val TimeLabel = DateTimeFormatter.ofPattern("HH:mm", Locale.FRANCE)
         private val GradeLabels = listOf("Absent", "Dispensé", "Non noté", "Inapte", "Non rendu", "Absent (0)", "Non rendu (0)", "Félicitations")
         private fun grade(raw: String): String =
             if (raw.startsWith("|")) GradeLabels.getOrNull((raw.getOrNull(1)?.digitToIntOrNull() ?: 0) - 1) ?: raw else raw

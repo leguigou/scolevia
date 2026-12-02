@@ -8,6 +8,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 import java.util.UUID
 
 data class Session(val role: Role, val demo: Boolean, val learners: List<Learner>)
@@ -17,6 +18,7 @@ data class SchoolState(
     val learner: Learner? = null,
     val section: Section = Section.Home,
     val period: String? = null,
+    val scheduleDate: LocalDate = LocalDate.now(),
     val busy: Boolean = false,
     val error: String? = null,
     val content: SchoolContent? = null,
@@ -63,8 +65,21 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         } else {
             current.learner ?: session.learners.first()
         }
-        launch(current.copy(learner = target, section = section, period = period, content = null)) {
+        val date = if (current.section == Section.Schedule) current.scheduleDate else LocalDate.now()
+        launch(current.copy(learner = target, section = section, period = period, scheduleDate = date, content = null)) {
             load()
+        }
+    }
+
+    fun selectScheduleDate(date: LocalDate) {
+        val current = mutableState.value
+        if (current.busy || current.section != Section.Schedule || current.scheduleDate == date) return
+        val changed = current.copy(scheduleDate = date)
+        val displayed = current.content as? SchoolContent.Schedule
+        if (current.error == null && displayed?.start == date.schoolWeekStart()) {
+            mutableState.value = changed
+        } else {
+            launch(changed.copy(content = null)) { load() }
         }
     }
 
@@ -111,14 +126,14 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
                     learner = learner,
                     grades = (preview(Section.Grades, learner) as? SchoolContent.Grades)?.items,
                     homework = (preview(Section.Homework, learner) as? SchoolContent.Agenda)?.items,
-                    schedule = (preview(Section.Schedule, learner) as? SchoolContent.Agenda)?.items,
+                    schedule = (preview(Section.Schedule, learner) as? SchoolContent.Schedule)?.lessons,
                 )
             }
             mutableState.value = current.copy(overview = overview)
             return
         }
         val learner = current.learner ?: return
-        val content = connector.read(current.section, learner.id, current.period)
+        val content = connector.read(current.section, learner.id, current.period, current.scheduleDate)
         mutableState.value = current.copy(content = content, period = (content as? SchoolContent.Grades)?.selected)
     }
 

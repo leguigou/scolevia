@@ -27,6 +27,10 @@ private val LongDate = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRANCE)
 internal fun Dashboard(state: SchoolState, model: SchoolViewModel, modifier: Modifier) {
     val session = state.session ?: return
     val learner = state.learner ?: return
+    if (state.section == Section.Schedule) {
+        ScheduleScreen(state, model, learner, session, modifier)
+        return
+    }
     val listState = rememberLazyListState()
     LaunchedEffect(learner.id, state.section, state.period) { listState.scrollToItem(0) }
     LazyColumn(
@@ -63,7 +67,7 @@ internal fun Dashboard(state: SchoolState, model: SchoolViewModel, modifier: Mod
                         )
                     }
                     if (content.items.isEmpty()) item {
-                        EmptyList(if (state.section == Section.Homework) "Aucun devoir sur cette période." else "Aucun cours sur cette période.")
+                        EmptyList("Aucun devoir sur cette période.")
                     }
                     content.items.groupBy { it.date }.forEach { (date, entries) ->
                         item {
@@ -77,7 +81,7 @@ internal fun Dashboard(state: SchoolState, model: SchoolViewModel, modifier: Mod
                         items(entries) { entry -> AgendaRow(entry) }
                     }
                 }
-                null -> Unit
+                is SchoolContent.Schedule, null -> Unit
             }
         }
     }
@@ -125,7 +129,7 @@ private fun LearnerHeader(learner: Learner, session: Session, busy: Boolean, onS
 }
 
 @Composable
-private fun <T> ChoiceMenu(label: String, choices: List<T>, name: (T) -> String, enabled: Boolean, select: (T) -> Unit) {
+internal fun <T> ChoiceMenu(label: String, choices: List<T>, name: (T) -> String, enabled: Boolean, select: (T) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         OutlinedButton(

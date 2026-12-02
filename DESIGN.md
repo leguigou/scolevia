@@ -148,4 +148,5 @@ Les panneaux et le bas de l’en-tête utilisent des coins de 16 dp. Les filtres
 - **Accueil**. L’en-tête affiche l’oiseau, la date et l’action d’actualisation. Les panneaux ouvrent le détail du planning, des notes et des devoirs.
 - **Filtres d’enfants**. « Tous » rassemble les aperçus. Dans cette vue, le prénom accompagne chaque entrée. Toucher une entrée ouvre le dossier de l’enfant correspondant.
 - **Alerte**. Un cours annulé s’affiche en rose lorsque le planning PRONOTE indique une annulation pour le jour même.
+- **Emploi du temps**. Les vues Jour et Semaine placent chaque cours à son heure sur une grille verticale. L’axe horaire reste visible lors du défilement horizontal. Le zoom s’effectue par pincement ou avec les deux actions de zoom. Les teintes de matière `#299777`, `#3E92BF`, `#A275C5`, `#B78838`, `#CB6D84` et `#449EA4` se mélangent à `surfaceContainerHigh` à 22 %. Un cours annulé utilise `errorContainer` et porte le libellé « Annulé ».
 - **Menu**. Accueil, emploi du temps, cahier de textes, notes, enfants et paramètres regroupent les destinations disponibles. La ligne sélectionnée reprend le fond menthe ou turquoise de la palette.
