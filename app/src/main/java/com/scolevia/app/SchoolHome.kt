@@ -22,6 +22,7 @@ import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.EventBusy
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
@@ -75,6 +76,7 @@ internal fun SchoolNavigation(
     val scope = rememberCoroutineScope()
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showChildren by rememberSaveable { mutableStateOf(false) }
+    var showNotifications by rememberSaveable { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
 
     BackHandler(enabled = drawer.isClosed && state.section != Section.Home && !state.busy) {
@@ -137,7 +139,8 @@ internal fun SchoolNavigation(
             topBar = {
                 SchoolHeader(
                     state = state, onAvatar = model::toggleLearner,
-                    openMenu = { scope.launch { drawer.open() } }, refresh = model::refresh,
+                    openMenu = { scope.launch { drawer.open() } },
+                    openNotifications = { showNotifications = true }, refresh = model::refresh,
                 )
             },
         ) { padding ->
@@ -178,6 +181,65 @@ internal fun SchoolNavigation(
     if (showChildren) {
         AvatarSettings(state, model::setAvatarColor) { showChildren = false }
     }
+    if (showNotifications) {
+        SchoolNotifications(
+            state = state, offer = offer, dismiss = { showNotifications = false },
+            openSchedule = { learner ->
+                showNotifications = false
+                model.show(Section.Schedule, learner, scheduleDate = LocalDate.now())
+            },
+            openUpdates = { showNotifications = false; openUpdates() },
+        )
+    }
+}
+
+@Composable
+private fun SchoolNotifications(
+    state: SchoolState,
+    offer: AvailableUpdate?,
+    dismiss: () -> Unit,
+    openSchedule: (Learner) -> Unit,
+    openUpdates: () -> Unit,
+) {
+    val today = LocalDate.now()
+    val cancellations = state.overview.orEmpty()
+        .filter { state.learner == null || it.learner.id == state.learner.id }
+        .flatMap { overview ->
+            overview.schedule.orEmpty().filter { it.date == today && it.status == "Annulé" }
+                .map { overview.learner to it }
+        }.sortedBy { it.second.start }
+
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Notifications") },
+        text = {
+            Column(Modifier.heightIn(max = 350.dp).verticalScroll(rememberScrollState())) {
+                if (state.busy && state.overview == null) {
+                    Loading("Chargement des notifications…")
+                } else if (cancellations.isEmpty() && offer == null) {
+                    Text(if (state.overview == null || state.overview.orEmpty().all { it.schedule == null }) {
+                        "Notifications scolaires indisponibles."
+                    } else "Aucune notification pour le moment.")
+                }
+                cancellations.forEach { (learner, lesson) ->
+                    ListItem(
+                        headlineContent = { Text("Cours annulé · ${lesson.subject}") },
+                        supportingContent = lesson.start?.let { time -> { Text(time.format(LessonTime)) } },
+                        leadingContent = { LearnerAvatar(learner, state.avatarColors[learner.avatarKey] ?: 0, 30.dp) },
+                        modifier = Modifier.clickable(enabled = !state.busy) { openSchedule(learner) },
+                    )
+                }
+                if (offer != null) {
+                    ListItem(
+                        headlineContent = { Text("Scolévia ${offer.versionName} est disponible") },
+                        leadingContent = { Icon(Icons.Outlined.SystemUpdate, contentDescription = null) },
+                        modifier = Modifier.clickable(onClick = openUpdates),
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = dismiss) { Text("Fermer") } },
+    )
 }
 
 @Composable
@@ -204,7 +266,13 @@ internal fun BirdMark(color: Color, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SchoolHeader(state: SchoolState, onAvatar: (Learner) -> Unit, openMenu: () -> Unit, refresh: () -> Unit) {
+private fun SchoolHeader(
+    state: SchoolState,
+    onAvatar: (Learner) -> Unit,
+    openMenu: () -> Unit,
+    openNotifications: () -> Unit,
+    refresh: () -> Unit,
+) {
     val brand = LocalBrand.current
     val section = state.section
     Box(
@@ -248,6 +316,9 @@ private fun SchoolHeader(state: SchoolState, onAvatar: (Learner) -> Unit, openMe
                             style = MaterialTheme.typography.titleLarge,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
+                        IconButton(onClick = openNotifications) {
+                            Icon(Icons.Outlined.NotificationsNone, "Notifications")
+                        }
                         IconButton(onClick = refresh, enabled = !state.busy) {
                             if (state.busy) {
                                 CircularProgressIndicator(Modifier.size(20.dp), color = brand.onHeader, strokeWidth = 2.dp)
