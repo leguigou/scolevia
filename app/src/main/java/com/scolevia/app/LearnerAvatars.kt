@@ -44,8 +44,8 @@ internal fun AvatarFilters(state: SchoolState, onToggle: (Learner) -> Unit, modi
         learners.forEach { child ->
             val selected = state.learner?.id == child.id
             Box(Modifier.size(48.dp)
-                .semantics { contentDescription = child.name }
-                .toggleable(selected, enabled = !state.busy && learners.size > 1, role = Role.Checkbox) { onToggle(child) },
+                .toggleable(selected, enabled = !state.busy && learners.size > 1, role = Role.Checkbox) { onToggle(child) }
+                .semantics { contentDescription = "Filtrer pour ${child.name}" },
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
