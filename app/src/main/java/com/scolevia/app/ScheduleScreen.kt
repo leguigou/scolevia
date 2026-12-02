@@ -112,7 +112,7 @@ internal fun ScheduleScreen(
                 Icon(Icons.Outlined.Today, "Aujourd’hui")
             }
         }
-        if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (state.busy) Loading("Chargement depuis PRONOTE…")
         if (state.error != null) {
             DashboardError(state.error, model)
         } else if (schedule != null) {
@@ -126,8 +126,6 @@ internal fun ScheduleScreen(
                     if (zoom != next) { anchor = point; zoom = next }
                 }, onDay = { day -> model.selectScheduleDate(day); week = false }, onLesson = { selected = it })
             }
-        } else if (state.busy) {
-            Text("Chargement depuis PRONOTE…", Modifier.padding(12.dp), color = colors.onSurfaceVariant)
         }
     }
     selected?.let { lesson ->
