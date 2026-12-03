@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.time.LocalDate
@@ -226,33 +227,57 @@ class PronoteConnector : SchoolConnector {
 
     private fun schedule(session: PronoteSession, child: JSONObject, monday: LocalDate): SchoolContent.Schedule {
         val firstMonday = date(session.general.value("PremierLundi")) ?: throw ConnectionIssue("unavailable")
-        if (monday < firstMonday) return SchoolContent.Schedule(monday, emptyList())
-        val end = monday.plusDays(6)
-        val hours = session.general.array("ListeHeuresFin").objects()
+        val starts = session.general.array("ListeHeures")
+        val hours = session.general.array("ListeHeuresFin")
+        if (monday < firstMonday) return decodeSchedule(monday, JSONArray(), starts, hours)
         val week = week(session, monday)
         val payload = obj("ressource" to child, "Ressource" to child, "NumeroSemaine" to week, "numeroSemaine" to week,
             "avecAbsencesEleve" to false, "avecConseilDeClasse" to true, "estEDTPermanence" to false,
             "avecAbsencesRessource" to true, "avecDisponibilites" to true, "avecInfosPrefsGrille" to true)
-        val items = session.call("PageEmploiDuTemps", payload, 16, child).array("ListeCours").objects().mapNotNull { item ->
+        val courses = session.call("PageEmploiDuTemps", payload, 16, child).array("ListeCours")
+        return decodeSchedule(monday, courses, starts, hours)
+    }
+
+    internal fun decodeSchedule(monday: LocalDate, courses: JSONArray, starts: JSONArray, ends: JSONArray): SchoolContent.Schedule {
+        val end = monday.plusDays(6)
+        val slots = starts.objects().filter { it.optBoolean("A", true) }
+            .mapNotNull { time(it.optString("L")) }.distinct().sorted()
+        val hours = ends.objects()
+        val items = courses.objects().mapNotNull { item ->
             val start = item.value("DateDuCours")
             val day = date(start)?.takeIf { it in monday..end } ?: return@mapNotNull null
             val contents = item.array("ListeContenus").objects()
             fun labels(kind: Int) = contents.filter { it.optInt("G") == kind }
                 .map { it.optString("L") }.filter(String::isNotBlank).distinct().joinToString(", ")
+            val status = item.value("Statut").ifBlank { (item.opt("Statut") as? String).orEmpty() }.trim()
+            val activity = item.optBoolean("estSortiePedagogique")
+            val replacement = status.substringBefore(' ').equals("Remplacement", ignoreCase = true) &&
+                !status.contains("annul", ignoreCase = true)
             val subject = contents.firstOrNull { it.optInt("G") == 16 }?.optString("L").orEmpty()
-                .ifBlank { item.optString("Statut").ifBlank { "Cours" } }
+                .ifBlank { if (activity) "Sortie pédagogique" else status.ifBlank { "Cours" } }
             val place = item.optInt("place", -1)
             val duration = item.optInt("duree")
             val position = if (place >= 0 && duration > 0 && hours.size > 1) place % (hours.size - 1) + duration - 1 else -1
             val finish = time(item.value("DateDuCoursFin"))
                 ?: hours.firstOrNull { position >= 0 && it.optInt("G", -1) == position }?.let { time(it.optString("L")) }
-            val status = when {
-                item.optBoolean("estAnnule") -> "Annulé"
-                else -> item.optString("Statut")
+            val cancelled = item.optBoolean("estAnnule")
+            val notice = when {
+                cancelled && replacement -> "$status · Annulé"
+                activity && status.isBlank() -> "Activité pédagogique"
+                else -> status
             }
-            ScheduledLesson(day, subject, time(start), finish, labels(17), labels(3), labels(2), status)
+            ScheduledLesson(day, subject, time(start), finish, labels(17), labels(3), labels(2), notice,
+                cancelled = cancelled, replacement = replacement && !cancelled, activity = activity)
         }.sortedWith(compareBy(ScheduledLesson::date, ScheduledLesson::start, ScheduledLesson::subject))
-        return SchoolContent.Schedule(monday, items)
+        // The feed may carry the original cancelled lesson alongside the published change.
+        val changes = items.filter { !it.cancelled && (it.replacement || it.activity) }
+        val visible = items.filterNot { lesson ->
+            lesson.cancelled && lesson.start != null && lesson.end != null && changes.any { change ->
+                change.date == lesson.date && change.start != null && change.end != null &&
+                    change.start <= lesson.start && change.end >= lesson.end
+            }
+        }
+        return SchoolContent.Schedule(monday, visible, slots)
     }
 
     private fun week(session: PronoteSession, today: LocalDate): Int {
