@@ -5,10 +5,13 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.io.File
 import java.util.UUID
 
 data class Session(val role: Role, val demo: Boolean, val learners: List<Learner>)
@@ -116,6 +119,28 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
             content = SchoolContent.Agenda(update(content.items)),
             overview = current.overview?.map { child -> child.copy(homework = child.homework?.let(::update)) },
         )
+    }
+
+    suspend fun downloadHomework(resource: HomeworkResource): File = withContext(Dispatchers.IO) {
+        val cache = File(application.cacheDir, "homework")
+        val expiry = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+        cache.listFiles()?.filter { it.lastModified() < expiry }?.forEach { dir ->
+            dir.listFiles()?.forEach(File::delete)
+            dir.delete()
+        }
+        val folder = File(cache, UUID.randomUUID().toString())
+        check(folder.mkdirs())
+        val name = resource.name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().take(140)
+            .takeUnless { it.isBlank() || it == "." || it == ".." } ?: "document"
+        val file = File(folder, name)
+        try {
+            connector.downloadHomework(resource, file)
+            file
+        } catch (failure: Exception) {
+            file.delete()
+            folder.delete()
+            throw failure
+        }
     }
 
     fun clearError() {

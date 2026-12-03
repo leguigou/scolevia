@@ -3,6 +3,7 @@ package com.scolevia.app
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import java.io.IOException
+import java.io.File
 import okhttp3.HttpUrl
 import okhttp3.Cookie
 import okhttp3.CookieJar
@@ -126,9 +127,7 @@ internal class PronoteSession(private val page: HttpUrl, private val role: Role)
     fun avatarKey(id: String): String = digest("SHA-256", "${page.scheme}://${page.host}:${page.port}/${page.pathSegments.dropLast(1)}/$id".toByteArray()).hex()
 
     fun photo(id: String): Bitmap? {
-        val token = crypto.encrypt(obj("N" to id, "Actif" to true).toString().toByteArray()).hex()
-        val endpoint = page.newBuilder().query(null).removePathSegment(page.pathSegments.lastIndex)
-            .addPathSegments("FichiersExternes/$token/photo.jpg").addQueryParameter("Session", attributes.getValue("h")).build()
+        val endpoint = attachmentUrl(id, "photo.jpg")
         return try {
             client.newCall(Request.Builder().url(endpoint).header("User-Agent", DesktopAgent).build()).execute().use { reply ->
                 val body = reply.body ?: return null
@@ -143,6 +142,45 @@ internal class PronoteSession(private val page: HttpUrl, private val role: Role)
             }
         } catch (_: IOException) {
             null
+        }
+    }
+
+    private fun attachmentUrl(id: String, filename: String): HttpUrl {
+        val token = crypto.encrypt(obj("N" to id, "Actif" to true).toString().toByteArray()).hex()
+        return page.newBuilder().query(null).removePathSegment(page.pathSegments.lastIndex)
+            .addPathSegments("FichiersExternes/$token").addPathSegment(filename)
+            .addQueryParameter("Session", attributes.getValue("h")).build()
+    }
+
+    fun homeworkLink(address: String): HttpUrl? = page.resolve(address.trim())?.takeIf {
+        address.isNotBlank() && it.username.isEmpty() && it.password.isEmpty()
+    }
+
+    fun isSchoolUrl(url: HttpUrl): Boolean = url.scheme == page.scheme && url.host == page.host && url.port == page.port
+
+    fun downloadHomework(resource: HomeworkResource, target: File) {
+        val url = resource.id?.let { attachmentUrl(it, resource.name) }
+            ?: resource.url?.let(::homeworkLink)?.takeIf(::isSchoolUrl)
+            ?: throw ConnectionIssue("unavailable")
+        client.newCall(Request.Builder().url(url).header("User-Agent", DesktopAgent).build()).execute().use { reply ->
+            val body = reply.body ?: throw ConnectionIssue("unavailable")
+            if (!reply.isSuccessful || body.contentType()?.subtype == "html") throw ConnectionIssue("unavailable")
+            val limit = 50L * 1024 * 1024
+            if (body.contentLength() > limit) throw ConnectionIssue("unavailable")
+            body.byteStream().use { input ->
+                target.outputStream().use { output ->
+                    val buffer = ByteArray(32 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > limit) throw ConnectionIssue("unavailable")
+                        output.write(buffer, 0, read)
+                    }
+                    if (total == 0L) throw ConnectionIssue("unavailable")
+                }
+            }
         }
     }
 
