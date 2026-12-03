@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role as SemanticRole
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -108,6 +109,12 @@ private fun ScoleviaApp(
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_START) { model.refreshIfStale() }
+    SideEffect { updateSystemBars(state.session != null) }
+    if (state.restoring) {
+        StartupScreen()
+        return
+    }
+
     val updateState by updates.state.collectAsStateWithLifecycle()
     val offer = updateState.result?.available
     var showUpdates by rememberSaveable { mutableStateOf(false) }
@@ -145,16 +152,11 @@ private fun ScoleviaApp(
     BackHandler(state.session == null && (page != Setup.Welcome || state.busy)) {
         if (!state.busy) goBack()
     }
-    SideEffect { updateSystemBars(state.session != null) }
     if (state.session != null) {
         SchoolNavigation(state, model, mode, onTheme, offer, openUpdates)
         return
     }
-    val progress = when {
-        state.restoring -> "Lecture des données enregistrées…"
-        state.busy -> "Connexion à PRONOTE…"
-        else -> null
-    }
+    val progress = if (state.busy) "Connexion à PRONOTE…" else null
     val formScroll = rememberScrollState()
     LaunchedEffect(page, state.error) {
         formScroll.scrollTo(0)
@@ -203,6 +205,24 @@ private fun ScoleviaApp(
                     Setup.Direct -> DirectForm(role, state, model)
                     Setup.Qr -> QrForm(role, state, qr, model, scan)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StartupScreen() {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        Box(
+            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Hero(showTagline = false)
+                CircularProgressIndicator(
+                    modifier = Modifier.size(30.dp).semantics { contentDescription = "Ouverture de Scolévia" },
+                    strokeWidth = 3.dp,
+                )
             }
         }
     }
@@ -283,7 +303,7 @@ private fun Welcome(
 }
 
 @Composable
-private fun Hero() {
+private fun Hero(showTagline: Boolean = true) {
     val colors = MaterialTheme.colorScheme
     val brand = LocalBrand.current
     Column(
@@ -300,7 +320,7 @@ private fun Hero() {
             "scolévia", style = MaterialTheme.typography.headlineLarge, color = colors.primary,
             modifier = Modifier.semantics { heading() },
         )
-        Text("La vie scolaire, autrement.", color = colors.onSurfaceVariant)
+        if (showTagline) Text("La vie scolaire, autrement.", color = colors.onSurfaceVariant)
     }
 }
 
