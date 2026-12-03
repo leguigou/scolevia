@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -134,12 +135,19 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         }
         lastRefreshAt = SystemClock.elapsedRealtime()
         val today = LocalDate.now().schoolWeekStart()
+        failures.keys.removeAll { it.section == Section.Schedule && it.week?.isAfter(today) == true }
+        refreshedWeeks.removeAll { it.week?.isAfter(today) == true }
         val all = listOf(Section.Schedule, Section.Grades, Section.Homework).flatMap { section ->
             current.session.learners.map { child ->
                 SchoolQuery(section, child.id, week = today.takeIf { section == Section.Schedule })
             }
         }
         enqueue(visibleQueries(current) + all)
+    }
+
+    fun checkUpcomingSchedule(now: LocalDateTime) {
+        val queries = upcomingScheduleQueries(now)
+        if (queries.isNotEmpty()) enqueue(queries)
     }
 
     fun refreshIfStale() {
@@ -411,6 +419,7 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
                     } else updated
                     val next = saved.copy(results = bounded)
                     snapshot = next
+                    if (content is SchoolContent.Schedule) pending.addAll(upcomingScheduleQueries(LocalDateTime.now()))
                     publish()
                     save(next)
                 } catch (cancelled: CancellationException) {
@@ -453,6 +462,30 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         }
     }
 
+    private fun scheduleWindow(childId: String, from: LocalDate): List<SchoolQuery> {
+        val monday = from.schoolWeekStart()
+        return (0L until UpcomingScheduleWeeks).map { offset ->
+            SchoolQuery(Section.Schedule, childId, week = monday.plusWeeks(offset))
+        }
+    }
+
+    private fun upcomingScheduleQueries(now: LocalDateTime): List<SchoolQuery> {
+        val current = mutableState.value
+        if (!connected || current.session == null || current.section != Section.Home) return emptyList()
+        val today = now.toLocalDate()
+        return current.session.learners.mapNotNull { child ->
+            // Advance week by week so an unchecked week never counts as a holiday.
+            val next = scheduleWindow(child.id, today).firstOrNull { query ->
+                val data = findResult(query) as? SchoolContent.Schedule
+                data == null || data.lessons.any { !it.cancelled && it.isUpcomingAt(now) }
+            } ?: return@mapNotNull null
+            next.takeIf {
+                it != activeQuery && it !in pending && it !in failures &&
+                    (findResult(it) == null || it.week != today.schoolWeekStart() && it !in refreshedWeeks)
+            }
+        }
+    }
+
     private fun publish(sync: SchoolSync? = mutableState.value.sync) {
         val current = mutableState.value
         val session = current.session ?: return
@@ -476,11 +509,12 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         }
         val today = LocalDate.now()
         val overview = session.learners.map { child ->
+            val schedules = scheduleWindow(child.id, today).mapNotNull { findResult(it) as? SchoolContent.Schedule }
             LearnerOverview(child,
                 (findResult(SchoolQuery(Section.Grades, child.id)) as? SchoolContent.Grades)?.items,
                 (findResult(SchoolQuery(Section.Homework, child.id)) as? SchoolContent.Agenda)
                     ?.items?.filter { it.date >= today }?.let { prepareHomework(it, child) },
-                (findResult(SchoolQuery(Section.Schedule, child.id, week = today.schoolWeekStart())) as? SchoolContent.Schedule)?.lessons,
+                schedules.takeIf { it.isNotEmpty() }?.flatMap(SchoolContent.Schedule::lessons),
             )
         }.takeIf { list -> list.any { it.grades != null || it.homework != null || it.schedule != null } }
         val error = if (current.section == Section.Home) {
@@ -503,5 +537,6 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
 
     private companion object {
         const val ForegroundRefreshInterval = 10 * 60 * 1000L
+        const val UpcomingScheduleWeeks = 8L
     }
 }
