@@ -17,7 +17,7 @@ import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
-class PronoteConnector : SchoolConnector {
+internal class PronoteConnector : SchoolConnector {
     private val lock = Mutex()
     private var active: PronoteSession? = null
 
@@ -27,9 +27,10 @@ class PronoteConnector : SchoolConnector {
 
     override suspend fun signIn(role: Role, url: String, username: String, password: String, accountPin: String) = run {
         active = null
-        val session = PronoteSession(address(url, role), role)
+        val page = address(url, role)
+        val session = PronoteSession(page, role)
         session.signIn(username, password, accountPin)
-        connected(session, role, username)
+        connected(session, role, username, PronoteLogin(role, page.toString(), username, password, session.browserId))
     }
 
     override suspend fun pair(role: Role, qr: String, pin: String, accountPin: String, deviceId: String) = run {
@@ -51,15 +52,39 @@ class PronoteConnector : SchoolConnector {
         }
         val session = PronoteSession(page, role)
         val auth = session.signIn(username, password, accountPin, deviceId, mobile = 1)
-        val security = session.call("PageInfosPerso", tab = 49, child = session.resources.first()).optJSONObject("securisation")
-        val savedToken = auth.optString("jetonConnexionAppliMobile")
-        if ((security?.optInt("mode") ?: 0) != 0 && savedToken.isNotBlank()) {
+        val savedToken = mobileToken(auth)
+        val security = if (savedToken != null) {
+            try {
+                session.call("PageInfosPerso", tab = 49, child = session.resources.first()).optJSONObject("securisation")
+            } catch (issue: ConnectionIssue) {
+                if (issue.code != "unavailable") throw issue
+                null
+            }
+        } else null
+        if (savedToken != null && (security?.optInt("mode") ?: 0) != 0) {
             val paired = PronoteSession(page, role)
-            paired.signIn(username, savedToken, accountPin, deviceId, mobile = 2, priorBrowser = session.browserId)
-            connected(paired, role, username)
+            val pairedAuth = paired.signIn(username, savedToken, accountPin, deviceId, mobile = 2, priorBrowser = session.browserId)
+            val login = PronoteLogin(role, page.toString(), username, mobileToken(pairedAuth) ?: savedToken,
+                paired.browserId ?: session.browserId, deviceId)
+            connected(paired, role, username, login)
         } else {
-            connected(session, role, username)
+            val login = savedToken?.let { PronoteLogin(role, page.toString(), username, it, session.browserId, deviceId) }
+            connected(session, role, username, login)
         }
+    }
+
+    override suspend fun resume(saved: RememberedPronoteLogin, accountPin: String): SchoolAccount = run {
+        active = null
+        val login = saved.login
+        val page = address(login.url, login.role, mobile = login.mobile)
+        val session = PronoteSession(page, login.role)
+        if (accountKey(session, login.role, login.username) != saved.accountKey) throw ConnectionIssue("credentials")
+        val auth = session.signIn(login.username, login.secret, pin = accountPin, device = login.deviceId,
+            mobile = if (login.mobile) 2 else 0, priorBrowser = login.browserId)
+        val secret = if (login.mobile) mobileToken(auth) ?: login.secret else login.secret
+        val renewed = PronoteLogin(login.role, page.toString(), login.username, secret,
+            session.browserId ?: login.browserId, login.deviceId)
+        connected(session, login.role, login.username, renewed)
     }
 
     override suspend fun read(
@@ -82,7 +107,7 @@ class PronoteConnector : SchoolConnector {
         (active ?: throw ConnectionIssue("expired")).downloadHomework(resource, target)
     }
 
-    private fun connected(session: PronoteSession, role: Role, username: String): SchoolAccount {
+    private fun connected(session: PronoteSession, role: Role, username: String, login: PronoteLogin?): SchoolAccount {
         val learners = session.resources.map {
             val group = it.optJSONObject("classeDEleve")
             val id = it.getString("N")
@@ -95,8 +120,14 @@ class PronoteConnector : SchoolConnector {
                 first, session.avatarKey(id), if (it.optBoolean("avecPhoto")) session.photo(id) else null)
         }
         active = session
-        return SchoolAccount(session.avatarKey("${role.key}\u0000$username"), learners)
+        return SchoolAccount(accountKey(session, role, username), learners, login)
     }
+
+    private fun accountKey(session: PronoteSession, role: Role, username: String) =
+        session.avatarKey("${role.key}\u0000$username")
+
+    private fun mobileToken(auth: JSONObject) =
+        (auth.opt("jetonConnexionAppliMobile") as? String)?.takeIf(String::isNotBlank)
 
     private fun grades(
         session: PronoteSession, child: JSONObject, selected: String?, today: LocalDate, includeReport: Boolean,

@@ -122,6 +122,7 @@ internal fun SchoolNavigation(
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showChildren by rememberSaveable { mutableStateOf(false) }
     var showNotifications by rememberSaveable { mutableStateOf(false) }
+    var showLoginPin by remember { mutableStateOf(false) }
     var hiddenSync by rememberSaveable { mutableStateOf<Long?>(null) }
     val colors = MaterialTheme.colorScheme
 
@@ -187,14 +188,38 @@ internal fun SchoolNavigation(
                     SchoolHeader(
                         state = state, onAvatar = model::toggleLearner,
                         openMenu = { scope.launch { drawer.open() } },
-                        openNotifications = { showNotifications = true }, refresh = model::refresh,
+                        openNotifications = { showNotifications = true },
+                        refresh = { if (state.loginPinRequired) showLoginPin = true else model.refresh() },
                     )
-                    if (state.offline) {
+                    if (state.offline || state.loginNotice != null) {
                         Surface(color = colors.secondaryContainer, contentColor = colors.onSecondaryContainer) {
-                            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically) {
-                                Text("Données enregistrées", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                                TextButton(onClick = model::reconnect) { Text("Reconnecter") }
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                                if (state.offline) {
+                                    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        if (state.reconnecting) {
+                                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                        }
+                                        Text(if (state.reconnecting) "Reconnexion à PRONOTE…" else "Données enregistrées",
+                                            Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                                        if (!state.reconnecting) {
+                                            TextButton(onClick = {
+                                                if (state.loginPinRequired) showLoginPin = true else model.reconnect()
+                                            }) {
+                                                Text(when {
+                                                    state.loginPinRequired -> "Valider le PIN"
+                                                    state.savedLoginAvailable -> "Réessayer"
+                                                    else -> "Reconnecter"
+                                                })
+                                            }
+                                        }
+                                    }
+                                }
+                                state.loginNotice?.let {
+                                    Text(it, Modifier.padding(bottom = 8.dp, top = if (state.offline) 0.dp else 8.dp),
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
                     }
@@ -216,6 +241,9 @@ internal fun SchoolNavigation(
         }
     }
 
+    if (showLoginPin && state.loginPinRequired) {
+        ResumePinDialog(dismiss = { showLoginPin = false }, submit = model::resumeWithPin)
+    }
     if (showSettings) {
         AlertDialog(
             onDismissRequest = { showSettings = false },
