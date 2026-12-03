@@ -39,6 +39,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
@@ -105,6 +107,7 @@ private fun ScoleviaApp(
     updates: UpdateViewModel = viewModel(),
 ) {
     val state by model.state.collectAsStateWithLifecycle()
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { model.refreshIfStale() }
     val updateState by updates.state.collectAsStateWithLifecycle()
     val offer = updateState.result?.available
     var showUpdates by rememberSaveable { mutableStateOf(false) }
@@ -147,7 +150,11 @@ private fun ScoleviaApp(
         SchoolNavigation(state, model, mode, onTheme, offer, openUpdates)
         return
     }
-    val progress = if (state.busy) "Connexion à PRONOTE…" else null
+    val progress = when {
+        state.restoring -> "Lecture des données enregistrées…"
+        state.busy -> "Connexion à PRONOTE…"
+        else -> null
+    }
     val formScroll = rememberScrollState()
     LaunchedEffect(page, state.error) {
         formScroll.scrollTo(0)
@@ -191,6 +198,7 @@ private fun ScoleviaApp(
                         onDemo = { model.demo(role) },
                         offer = offer,
                         openUpdates = openUpdates,
+                        showSavedData = if (state.offlineAvailable) model::showSavedData else null,
                     )
                     Setup.Direct -> DirectForm(role, state, model)
                     Setup.Qr -> QrForm(role, state, qr, model, scan)
@@ -220,7 +228,7 @@ private fun ConnectionStatus(label: String, role: Role, modifier: Modifier) {
 private fun Welcome(
     role: Role, busy: Boolean, error: String?, onRole: (Role) -> Unit,
     onQr: () -> Unit, onDirect: () -> Unit, onDemo: () -> Unit,
-    offer: AvailableUpdate?, openUpdates: () -> Unit,
+    offer: AvailableUpdate?, openUpdates: () -> Unit, showSavedData: (() -> Unit)?,
 ) {
     if (error != null) ErrorMessage(error)
     Hero()
@@ -251,6 +259,11 @@ private fun Welcome(
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (showSavedData != null) {
+            OutlinedButton(onClick = showSavedData, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text("Afficher les données enregistrées")
+            }
+        }
         PrimaryAction("Scanner un QR code PRONOTE", !busy, onClick = onQr) {
             Icon(Icons.Outlined.QrCodeScanner, null, modifier = Modifier.padding(end = 8.dp))
         }

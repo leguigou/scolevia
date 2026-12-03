@@ -47,16 +47,31 @@ private enum class HomeworkFilter(val label: String, val empty: String) {
 @Composable
 internal fun HomeworkScreen(state: SchoolState, model: SchoolViewModel, modifier: Modifier) {
     var filter by rememberSaveable { mutableStateOf(HomeworkFilter.All) }
+    var past by rememberSaveable { mutableStateOf(false) }
     var collapsed by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    var keptVisible by remember(state.learner?.id) { mutableStateOf(emptySet<String>()) }
+    var keptVisible by remember(state.learner?.id, past) { mutableStateOf(emptySet<String>()) }
     var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
-    LaunchedEffect(filter, state.learner?.id) { list.scrollToItem(0) }
+    LaunchedEffect(filter, past, state.learner?.id) { list.scrollToItem(0) }
     val assignments = (state.content as? SchoolContent.Agenda)?.items.orEmpty()
+    val today = LocalDate.now()
+    val dated = assignments.filter { entry ->
+        if (past) entry.date in today.minusDays(HomeworkHistoryDays)..today.minusDays(1)
+        else !entry.date.isBefore(today)
+    }.groupBy(AgendaEntry::date)
+    val dates = if (past) dated.keys.sortedDescending() else dated.keys.sorted()
     LazyColumn(modifier, state = list,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(9.dp)) {
         if (state.session?.demo == true) item { DemoLabel() }
+        item {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                SegmentedButton(selected = !past, onClick = { past = false }, icon = {},
+                    shape = SegmentedButtonDefaults.itemShape(0, 2)) { Text("À venir") }
+                SegmentedButton(selected = past, onClick = { past = true }, icon = {},
+                    shape = SegmentedButtonDefaults.itemShape(1, 2)) { Text("Précédents") }
+            }
+        }
         item {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 HomeworkFilter.entries.forEachIndexed { index, option ->
@@ -68,12 +83,14 @@ internal fun HomeworkScreen(state: SchoolState, model: SchoolViewModel, modifier
                 }
             }
         }
+        state.error?.let { error -> item { DashboardError(error, model) } }
         when {
-            state.busy -> item { Loading("Chargement depuis PRONOTE…") }
-            state.error != null -> item { DashboardError(state.error, model) }
-            else -> {
+            state.loadingContent -> item { Loading("Chargement des devoirs…") }
+            state.offline && state.content == null -> item { EmptyList("Aucun devoir enregistré sur ce téléphone.") }
+            state.content != null -> {
                 var hasVisible = false
-                assignments.groupBy(AgendaEntry::date).toSortedMap().forEach { (date, entries) ->
+                dates.forEach { date ->
+                    val entries = dated.getValue(date)
                     val matching = entries.filter { entry ->
                         when (filter) {
                             HomeworkFilter.All -> true
@@ -100,7 +117,9 @@ internal fun HomeworkScreen(state: SchoolState, model: SchoolViewModel, modifier
                         }
                     }
                 }
-                if (!hasVisible) item { EmptyList(if (assignments.isEmpty()) HomeworkFilter.All.empty else filter.empty) }
+                if (!hasVisible) item {
+                    EmptyList(if (past && dated.isEmpty()) "Aucun devoir sur les ${HomeworkHistoryDays} derniers jours." else filter.empty)
+                }
             }
         }
     }
@@ -113,9 +132,10 @@ internal fun HomeworkScreen(state: SchoolState, model: SchoolViewModel, modifier
 private fun HomeworkDay(date: LocalDate, done: Int, total: Int) {
     val colors = MaterialTheme.colorScheme
     val relative = when (val days = ChronoUnit.DAYS.between(LocalDate.now(), date)) {
+        -1L -> "Hier"
         0L -> "Aujourd’hui"
         1L -> "Demain"
-        else -> "Dans $days jours"
+        else -> if (days < 0) "Il y a ${-days} jours" else "Dans $days jours"
     }
     Row(Modifier.fillMaxWidth().padding(top = 9.dp, bottom = 1.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {

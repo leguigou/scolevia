@@ -77,6 +77,7 @@ internal fun SchoolNavigation(
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showChildren by rememberSaveable { mutableStateOf(false) }
     var showNotifications by rememberSaveable { mutableStateOf(false) }
+    var hiddenSync by rememberSaveable { mutableStateOf<Long?>(null) }
     val colors = MaterialTheme.colorScheme
 
     BackHandler(enabled = drawer.isClosed && state.section != Section.Home && !state.busy) {
@@ -137,11 +138,22 @@ internal fun SchoolNavigation(
         Scaffold(
             containerColor = colors.surface,
             topBar = {
-                SchoolHeader(
-                    state = state, onAvatar = model::toggleLearner,
-                    openMenu = { scope.launch { drawer.open() } },
-                    openNotifications = { showNotifications = true }, refresh = model::refresh,
-                )
+                Column {
+                    SchoolHeader(
+                        state = state, onAvatar = model::toggleLearner,
+                        openMenu = { scope.launch { drawer.open() } },
+                        openNotifications = { showNotifications = true }, refresh = model::refresh,
+                    )
+                    if (state.offline) {
+                        Surface(color = colors.secondaryContainer, contentColor = colors.onSecondaryContainer) {
+                            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Text("Données enregistrées", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                                TextButton(onClick = model::reconnect) { Text("Reconnecter") }
+                            }
+                        }
+                    }
+                }
             },
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
@@ -150,6 +162,10 @@ internal fun SchoolNavigation(
                     HomeContent(state, model, viewport, offer, openUpdates)
                 } else {
                     Dashboard(state, model, viewport)
+                }
+                val sync = state.sync
+                if (drawer.isClosed && sync != null && hiddenSync != sync.batch) {
+                    SchoolSyncCard(sync, Modifier.align(Alignment.TopEnd).padding(10.dp)) { hiddenSync = sync.batch }
                 }
             }
         }
@@ -214,7 +230,7 @@ private fun SchoolNotifications(
         title = { Text("Notifications") },
         text = {
             Column(Modifier.heightIn(max = 350.dp).verticalScroll(rememberScrollState())) {
-                if (state.busy && state.overview == null) {
+                if (state.loadingContent && state.overview == null) {
                     Loading("Chargement des notifications…")
                 } else if (cancellations.isEmpty() && offer == null) {
                     Text(if (state.overview == null || state.overview.orEmpty().all { it.schedule == null }) {
@@ -377,9 +393,11 @@ private fun HomeContent(
     ) {
         if (offer != null) item { UpdateBanner(offer, openUpdates) }
         if (session.demo) item { DemoLabel() }
+        state.error?.let { error -> item { DashboardError(error, model) } }
         when {
-            state.busy -> item { Loading("Chargement depuis PRONOTE…") }
-            state.error != null -> item { DashboardError(state.error, model) }
+            state.loadingContent -> item { Loading("Chargement depuis PRONOTE…") }
+            state.offline && state.overview == null -> item { EmptyList("Aucune donnée récente enregistrée.") }
+            state.error != null && state.overview == null -> Unit
             else -> {
                 if (canceled != null) item {
                     val (learner, lesson) = canceled

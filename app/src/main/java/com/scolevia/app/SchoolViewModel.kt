@@ -2,19 +2,26 @@ package com.scolevia.app
 
 import android.app.Application
 import android.net.Uri
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
-data class Session(val role: Role, val demo: Boolean, val learners: List<Learner>)
+data class Session(val role: Role, val demo: Boolean, val learners: List<Learner>, val accountKey: String)
+
+data class SchoolSync(val batch: Long, val section: Section, val learnerName: String?)
 
 data class SchoolState(
     val session: Session? = null,
@@ -27,14 +34,35 @@ data class SchoolState(
     val content: SchoolContent? = null,
     val overview: List<LearnerOverview>? = null,
     val avatarColors: Map<String, Int> = emptyMap(),
+    val sync: SchoolSync? = null,
+    val loadingContent: Boolean = false,
+    val offline: Boolean = false,
+    val offlineAvailable: Boolean = false,
+    val restoring: Boolean = false,
 )
 
 class SchoolViewModel(private val application: Application) : AndroidViewModel(application) {
     private val connector: SchoolConnector = PronoteConnector()
     private val avatarSettings = application.getSharedPreferences("avatars", 0)
     private val homeworkSettings = application.getSharedPreferences("homework", 0)
-    private val mutableState = MutableStateFlow(SchoolState())
+    private val cache = SchoolCache(application)
+    private val mutableState = MutableStateFlow(SchoolState(busy = true, restoring = true))
     val state = mutableState.asStateFlow()
+    private var snapshot: SchoolSnapshot? = null
+    private var connected = false
+    private val pending = linkedSetOf<SchoolQuery>()
+    private val failures = mutableMapOf<SchoolQuery, String>()
+    private var activeQuery: SchoolQuery? = null
+    private var syncJob: Job? = null
+    private var syncBatch = 0L
+    private var lastRefreshAt: Long? = null
+
+    init {
+        viewModelScope.launch {
+            snapshot = withContext(Dispatchers.IO) { cache.read() }?.takeIf { it.session.learners.isNotEmpty() }
+            showSavedData()
+        }
+    }
 
     fun demo(role: Role) = connect(role, demo = true) { connector.demo(role) }
 
@@ -55,43 +83,21 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
     fun show(section: Section, learner: Learner? = null, period: String? = null, scheduleDate: LocalDate? = null) {
         val current = mutableState.value
         if (current.busy || current.session == null) return
-        if (section == Section.Home) {
-            val home = current.copy(section = section, learner = learner ?: current.learner, period = null, content = null)
-            if (home.overview != null && current.error != "expired") {
-                mutableState.value = home.copy(error = null)
-            } else {
-                launch(home) { load() }
-            }
-            return
-        }
         val date = scheduleDate ?: if (current.section == Section.Schedule) current.scheduleDate else LocalDate.now()
-        launch(current.copy(learner = learner ?: current.learner, section = section, period = period, scheduleDate = date, content = null)) {
-            load()
-        }
+        changeView(current.copy(learner = learner ?: current.learner, section = section, period = period, scheduleDate = date))
     }
 
     fun selectScheduleDate(date: LocalDate) {
         val current = mutableState.value
         if (current.busy || current.section != Section.Schedule || current.scheduleDate == date) return
-        val changed = current.copy(scheduleDate = date)
-        val displayed = current.content as? SchoolContent.Schedule
-        if (current.error == null && displayed?.start == date.schoolWeekStart()) {
-            mutableState.value = changed
-        } else {
-            launch(changed.copy(content = null)) { load() }
-        }
+        changeView(current.copy(scheduleDate = date))
     }
 
     fun toggleLearner(learner: Learner) {
         val current = mutableState.value
         if (current.busy || (current.session?.learners?.size ?: 0) <= 1) return
         val target = learner.takeUnless { current.learner?.id == it.id }
-        val changed = current.copy(learner = target)
-        if (current.section == Section.Home) {
-            mutableState.value = changed
-        } else {
-            launch(changed.copy(content = null)) { load() }
-        }
+        changeView(current.copy(learner = target))
     }
 
     fun setAvatarColor(learner: Learner, color: Int) {
@@ -104,21 +110,30 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
     fun refresh() {
         val current = mutableState.value
         if (current.busy || current.session == null) return
-        launch(current) { load() }
+        if (!connected) {
+            reconnect()
+            return
+        }
+        lastRefreshAt = SystemClock.elapsedRealtime()
+        val today = LocalDate.now().schoolWeekStart()
+        val all = current.session.learners.flatMap { child ->
+            listOf(SchoolQuery(Section.Homework, child.id), SchoolQuery(Section.Grades, child.id),
+                SchoolQuery(Section.Schedule, child.id, week = today))
+        }
+        enqueue(visibleQueries(current) + all)
+    }
+
+    fun refreshIfStale() {
+        val last = lastRefreshAt ?: return
+        if (connected && syncJob == null && SystemClock.elapsedRealtime() - last >= ForegroundRefreshInterval) refresh()
     }
 
     fun setHomeworkDone(entry: AgendaEntry, done: Boolean) {
         val current = mutableState.value
         val content = current.content as? SchoolContent.Agenda ?: return
-        if (current.busy || entry.completionKey.isBlank() || content.items.none { it.completionKey == entry.completionKey }) return
+        if (entry.completionKey.isBlank() || content.items.none { it.completionKey == entry.completionKey }) return
         homeworkSettings.edit().putBoolean(entry.completionKey, done).apply()
-        fun update(items: List<AgendaEntry>) = items.map {
-            if (it.completionKey == entry.completionKey) it.copy(done = done) else it
-        }
-        mutableState.value = current.copy(
-            content = SchoolContent.Agenda(update(content.items)),
-            overview = current.overview?.map { child -> child.copy(homework = child.homework?.let(::update)) },
-        )
+        publish()
     }
 
     suspend fun downloadHomework(resource: HomeworkResource): File = withContext(Dispatchers.IO) {
@@ -147,63 +162,211 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         if (!mutableState.value.busy) mutableState.value = mutableState.value.copy(error = null)
     }
 
+    fun showSavedData() {
+        val saved = snapshot
+        mutableState.value = if (saved == null) SchoolState() else sessionState(saved.session)
+        publish()
+    }
+
+    fun reconnect() {
+        if (connected || mutableState.value.busy) return
+        mutableState.value = SchoolState(offlineAvailable = snapshot != null)
+    }
+
     fun disconnect() {
         if (mutableState.value.busy) return
-        launch(SchoolState()) { connector.disconnect() }
-    }
-
-    private fun connect(role: Role, demo: Boolean = false, logIn: suspend () -> List<Learner>) {
-        if (mutableState.value.busy) return
-        launch(SchoolState()) {
-            val learners = logIn()
-            if (learners.isEmpty()) throw ConnectionIssue("child")
-            val colors = learners.mapIndexed { index, learner ->
-                learner.avatarKey to avatarSettings.getInt(learner.avatarKey, index)
-            }.toMap()
-            mutableState.value = SchoolState(Session(role, demo, learners), learners.singleOrNull(), busy = true, avatarColors = colors)
-            load()
+        val syncing = syncJob
+        connected = false
+        pending.clear()
+        mutableState.value = SchoolState(busy = true)
+        viewModelScope.launch {
+            syncing?.cancelAndJoin()
+            connector.disconnect()
+            withContext(Dispatchers.IO) { cache.clear() }
+            snapshot = null
+            failures.clear()
+            mutableState.value = SchoolState()
         }
     }
 
-    private suspend fun load() {
+    private fun connect(role: Role, demo: Boolean = false, logIn: suspend () -> SchoolAccount) {
+        val current = mutableState.value
+        if (current.busy) return
+        mutableState.value = current.copy(busy = true, error = null)
+        viewModelScope.launch {
+            try {
+                val account = logIn()
+                if (account.learners.isEmpty()) throw ConnectionIssue("child")
+                val session = Session(role, demo, account.learners, account.key)
+                val previous = snapshot?.takeIf { it.session.accountKey == account.key }
+                val childIds = account.learners.map(Learner::id).toSet()
+                val saved = SchoolSnapshot(session, previous?.results.orEmpty().filterKeys { it.childId in childIds })
+                snapshot = saved
+                failures.clear()
+                save(saved, replaceAccount = previous == null)
+                connected = true
+                mutableState.value = sessionState(session)
+                refresh()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (issue: ConnectionIssue) {
+                mutableState.value = current.copy(error = issue.code)
+            } catch (_: Exception) {
+                mutableState.value = current.copy(error = "unavailable")
+            }
+        }
+    }
+
+    private fun sessionState(session: Session): SchoolState {
+        val colors = session.learners.mapIndexed { index, learner ->
+            learner.avatarKey to avatarSettings.getInt(learner.avatarKey, index)
+        }.toMap()
+        return SchoolState(session, session.learners.singleOrNull(), avatarColors = colors, offline = !connected)
+    }
+
+    private fun changeView(next: SchoolState) {
+        mutableState.value = next
+        val missing = visibleQueries(next).filter { findResult(it) == null }
+        if (connected && missing.isNotEmpty()) enqueue(missing) else publish()
+    }
+
+    private fun visibleQueries(current: SchoolState): List<SchoolQuery> {
+        val learners = current.learner?.let(::listOf) ?: current.session?.learners.orEmpty()
+        return when (current.section) {
+            Section.Home -> emptyList()
+            Section.Grades -> learners.map { SchoolQuery(Section.Grades, it.id, period = current.period) }
+            Section.Homework -> learners.map { SchoolQuery(Section.Homework, it.id) }
+            Section.Schedule -> learners.map {
+                SchoolQuery(Section.Schedule, it.id, week = current.scheduleDate.schoolWeekStart())
+            }
+        }
+    }
+
+    private fun enqueue(queries: List<SchoolQuery>) {
+        val prioritized = queries.distinct().filter { it != activeQuery }
+        prioritized.forEach(failures::remove)
+        val rest = pending.filterNot { it in prioritized }
+        pending.clear()
+        pending.addAll(prioritized + rest)
+        publish()
+        if (syncJob == null && pending.isNotEmpty()) {
+            syncJob = viewModelScope.launch(start = CoroutineStart.LAZY) { synchronize(++syncBatch) }
+            syncJob?.start()
+        }
+    }
+
+    private suspend fun synchronize(batch: Long) {
+        try {
+            while (pending.isNotEmpty() && connected) {
+                val query = pending.first()
+                pending.remove(query)
+                activeQuery = query
+                val saved = snapshot ?: break
+                val learnerName = saved.session.learners.firstOrNull { it.id == query.childId }?.firstName
+                    ?.takeIf { saved.session.learners.size > 1 }
+                publish(SchoolSync(batch, query.section, learnerName))
+                try {
+                    val content = connector.read(query.section, query.childId, query.period, query.week)
+                    val updated = saved.results.toMutableMap().apply {
+                        if (content is SchoolContent.Grades && content.selected != null) {
+                            // Keep the default and named views of the same term in sync.
+                            replaceAll { stored, value ->
+                                if (stored.section == Section.Grades && stored.childId == query.childId &&
+                                    (value as? SchoolContent.Grades)?.selected == content.selected
+                                ) content else value
+                            }
+                        }
+                        put(query, content)
+                    }
+                    val bounded = if (query.section == Section.Schedule) {
+                        val weeks = updated.keys.filter { it.section == Section.Schedule && it.childId == query.childId }
+                        val evicted = weeks.filterNot { it == query }.dropLast(7).toSet()
+                        updated - evicted
+                    } else updated
+                    val next = saved.copy(results = bounded)
+                    snapshot = next
+                    publish()
+                    save(next)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (issue: ConnectionIssue) {
+                    failures[query] = issue.code
+                    if (issue.code == "network" || issue.code == "expired") {
+                        if (issue.code == "expired") connected = false
+                        pending.forEach { failures[it] = issue.code }
+                        pending.clear()
+                    }
+                } catch (_: Exception) {
+                    failures[query] = "unavailable"
+                }
+                activeQuery = null
+            }
+        } finally {
+            activeQuery = null
+            syncJob = null
+            publish(sync = null)
+        }
+    }
+
+    private suspend fun save(saved: SchoolSnapshot, replaceAccount: Boolean = false) = withContext(Dispatchers.IO) {
+        try {
+            if (replaceAccount) cache.clear()
+            cache.write(saved)
+        } catch (_: IOException) {
+            // The result remains available in memory if storage is temporarily unavailable.
+        }
+    }
+
+    private fun findResult(query: SchoolQuery): SchoolContent? {
+        val results = snapshot?.results ?: return null
+        results[query]?.let { return it }
+        if (query.section != Section.Grades || query.period == null) return null
+        val defaults = results[query.copy(period = null)] as? SchoolContent.Grades ?: return null
+        return defaults.takeIf { data ->
+            data.periods.any { it.id == data.selected && (it.id == query.period || it.name == query.period) }
+        }
+    }
+
+    private fun publish(sync: SchoolSync? = mutableState.value.sync) {
         val current = mutableState.value
         val session = current.session ?: return
-        if (current.section == Section.Home) {
-            // PRONOTE changes its active child before each read. Fetch
-            // sequentially and keep each preview attached to its own profile.
-            val overview = session.learners.map { learner ->
-                LearnerOverview(
-                    learner = learner,
-                    grades = (preview(Section.Grades, learner) as? SchoolContent.Grades)?.items,
-                    homework = (preview(Section.Homework, learner) as? SchoolContent.Agenda)?.items?.let { prepareHomework(it, learner) },
-                    schedule = (preview(Section.Schedule, learner) as? SchoolContent.Schedule)?.lessons,
-                )
-            }
-            mutableState.value = current.copy(overview = overview)
-            return
+        val queries = visibleQueries(current)
+        val learners = current.learner?.let(::listOf) ?: session.learners
+        val results = queries.mapNotNull { query ->
+            findResult(query)?.let { data -> learners.first { it.id == query.childId } to data }
         }
-        val children = current.learner?.let(::listOf) ?: session.learners
-        val content = if (children.size == 1) {
-            val child = children.single()
-            val result = connector.read(current.section, child.id, current.period, current.scheduleDate)
-            if (result is SchoolContent.Agenda) SchoolContent.Agenda(prepareHomework(result.items, child)) else result
+        val content = if (results.isEmpty()) null else when (current.section) {
+            Section.Grades -> if (learners.size == 1) results.single().second else
+                SchoolContent.FamilyGrades(results.map { (child, data) -> child to data as SchoolContent.Grades })
+            Section.Homework -> SchoolContent.Agenda(results.flatMap { (child, data) ->
+                prepareHomework((data as SchoolContent.Agenda).items, child).map {
+                    if (learners.size == 1) it else it.copy(learner = child)
+                }
+            }.sortedBy(AgendaEntry::date))
+            Section.Schedule -> SchoolContent.Schedule(current.scheduleDate.schoolWeekStart(), results.flatMap { (child, data) ->
+                (data as SchoolContent.Schedule).lessons.map { if (learners.size == 1) it else it.copy(learner = child) }
+            })
+            Section.Home -> null
+        }
+        val today = LocalDate.now()
+        val overview = session.learners.map { child ->
+            LearnerOverview(child,
+                (findResult(SchoolQuery(Section.Grades, child.id)) as? SchoolContent.Grades)?.items,
+                (findResult(SchoolQuery(Section.Homework, child.id)) as? SchoolContent.Agenda)
+                    ?.items?.filter { it.date >= today }?.let { prepareHomework(it, child) },
+                (findResult(SchoolQuery(Section.Schedule, child.id, week = today.schoolWeekStart())) as? SchoolContent.Schedule)?.lessons,
+            )
+        }.takeIf { list -> list.any { it.grades != null || it.homework != null || it.schedule != null } }
+        val error = if (current.section == Section.Home) {
+            failures.values.firstOrNull { it == "network" || it == "expired" }
         } else {
-            val results = children.mapNotNull { child ->
-                available { connector.read(current.section, child.id, current.period, current.scheduleDate) }?.let { child to it }
-            }
-            if (results.isEmpty()) throw ConnectionIssue("unavailable")
-            when (current.section) {
-                Section.Grades -> SchoolContent.FamilyGrades(results.map { (child, data) -> child to data as SchoolContent.Grades })
-                Section.Homework -> SchoolContent.Agenda(results.flatMap { (child, data) ->
-                    prepareHomework((data as SchoolContent.Agenda).items, child).map { it.copy(learner = child) }
-                }.sortedBy(AgendaEntry::date))
-                Section.Schedule -> SchoolContent.Schedule(current.scheduleDate.schoolWeekStart(), results.flatMap { (child, data) ->
-                    (data as SchoolContent.Schedule).lessons.map { it.copy(learner = child) }
-                })
-                Section.Home -> error("Home uses its own previews")
-            }
+            queries.firstNotNullOfOrNull { failures[it] }
         }
-        mutableState.value = mutableState.value.copy(content = content)
+        mutableState.value = current.copy(
+            content = content, overview = overview, sync = sync, offline = !connected, error = error,
+            loadingContent = if (current.section == Section.Home) overview == null && (pending.isNotEmpty() || activeQuery != null)
+                else queries.any { it == activeQuery || it in pending } && content == null,
+        )
     }
 
     private fun prepareHomework(items: List<AgendaEntry>, learner: Learner): List<AgendaEntry> = items.map { entry ->
@@ -212,31 +375,7 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         entry.copy(completionKey = key, done = homeworkSettings.getBoolean(key, entry.done))
     }
 
-    private suspend fun preview(section: Section, learner: Learner): SchoolContent? =
-        available { connector.read(section, learner.id, null, includeGradeReport = false) }
-
-    private suspend fun available(read: suspend () -> SchoolContent): SchoolContent? =
-        try {
-            read()
-        } catch (issue: ConnectionIssue) {
-            if (issue.code != "unavailable") throw issue
-            null
-        }
-
-    private fun launch(initial: SchoolState, action: suspend () -> Unit) {
-        mutableState.value = initial.copy(busy = true, error = null)
-        viewModelScope.launch {
-            try {
-                action()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (issue: ConnectionIssue) {
-                mutableState.value = mutableState.value.copy(error = issue.code)
-            } catch (_: Exception) {
-                mutableState.value = mutableState.value.copy(error = "unavailable")
-            } finally {
-                mutableState.value = mutableState.value.copy(busy = false)
-            }
-        }
+    private companion object {
+        const val ForegroundRefreshInterval = 10 * 60 * 1000L
     }
 }
