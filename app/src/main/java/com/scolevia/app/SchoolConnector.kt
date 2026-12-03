@@ -24,7 +24,7 @@ data class Learner(
     val id: String, val name: String, val group: String, val school: String,
     val firstName: String, val avatarKey: String, val photo: Bitmap? = null,
 )
-data class SchoolAccount(val key: String, val learners: List<Learner>)
+internal data class SchoolAccount(val key: String, val learners: List<Learner>, val login: PronoteLogin?)
 data class Period(val id: String, val name: String)
 data class Grade(
     val date: LocalDate, val subject: String, val title: String, val value: String, val outOf: String,
@@ -93,10 +93,11 @@ sealed interface SchoolContent {
 
 class ConnectionIssue(val code: String) : Exception()
 
-interface SchoolConnector {
+internal interface SchoolConnector {
     suspend fun demo(role: Role): SchoolAccount
     suspend fun signIn(role: Role, url: String, username: String, password: String, accountPin: String): SchoolAccount
     suspend fun pair(role: Role, qr: String, pin: String, accountPin: String, deviceId: String): SchoolAccount
+    suspend fun resume(saved: RememberedPronoteLogin): SchoolAccount
     suspend fun read(
         section: Section, childId: String, period: String?, scheduleDate: LocalDate? = null,
         includeGradeReport: Boolean = true,

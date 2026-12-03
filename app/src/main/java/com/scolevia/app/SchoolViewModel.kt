@@ -39,6 +39,9 @@ data class SchoolState(
     val offline: Boolean = false,
     val offlineAvailable: Boolean = false,
     val restoring: Boolean = false,
+    val reconnecting: Boolean = false,
+    val savedLoginAvailable: Boolean = false,
+    val loginNotice: String? = null,
 )
 
 class SchoolViewModel(private val application: Application) : AndroidViewModel(application) {
@@ -46,9 +49,13 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
     private val avatarSettings = application.getSharedPreferences("avatars", 0)
     private val homeworkSettings = application.getSharedPreferences("homework", 0)
     private val cache = SchoolCache(application)
+    private val loginStore = PronoteLoginStore(application)
     private val mutableState = MutableStateFlow(SchoolState(busy = true, restoring = true))
     val state = mutableState.asStateFlow()
     private var snapshot: SchoolSnapshot? = null
+    private var rememberedLogin: RememberedPronoteLogin? = null
+    private var resumeJob: Job? = null
+    private var lastResumeAt: Long? = null
     private var connected = false
     private var avatarFilter: Learner? = null
     private val pending = linkedSetOf<SchoolQuery>()
@@ -61,20 +68,26 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
 
     init {
         viewModelScope.launch {
-            snapshot = withContext(Dispatchers.IO) { cache.read() }?.takeIf { it.session.learners.isNotEmpty() }
-            showSavedData()
+            val (cached, login) = withContext(Dispatchers.IO) { cache.read() to loginStore.read() }
+            rememberedLogin = login
+            snapshot = cached?.takeIf {
+                it.session.learners.isNotEmpty() && (login == null || login.accountKey == it.session.accountKey)
+            }
+            if (snapshot != null || login == null) showSavedData()
+            if (login != null) resumeSavedLogin()
         }
     }
 
     fun demo(role: Role) = connect(role, demo = true) { connector.demo(role) }
 
-    fun signIn(role: Role, url: String, username: String, password: String, accountPin: String) =
-        connect(role, demo = Uri.parse(url.trim()).host.equals("demo.index-education.net", ignoreCase = true)) {
+    fun signIn(role: Role, url: String, username: String, password: String, accountPin: String, rememberLogin: Boolean) =
+        connect(role, demo = Uri.parse(url.trim()).host.equals("demo.index-education.net", ignoreCase = true),
+            rememberLogin = rememberLogin) {
             connector.signIn(role, url, username, password, accountPin)
         }
 
-    fun pair(role: Role, qr: String, pin: String, accountPin: String) =
-        connect(role) {
+    fun pair(role: Role, qr: String, pin: String, accountPin: String, rememberLogin: Boolean) =
+        connect(role, rememberLogin = rememberLogin) {
             val preferences = application.getSharedPreferences("device", 0)
             val deviceId = preferences.getString("id", null) ?: UUID.randomUUID().toString().also {
                 preferences.edit().putString("id", it).apply()
@@ -129,6 +142,11 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
     }
 
     fun refreshIfStale() {
+        if (!connected && rememberedLogin != null && mutableState.value.session != null &&
+            lastResumeAt?.let { SystemClock.elapsedRealtime() - it >= ForegroundRefreshInterval } == true
+        ) {
+            resumeSavedLogin()
+        }
         val last = lastRefreshAt ?: return
         if (connected && syncJob == null && SystemClock.elapsedRealtime() - last >= ForegroundRefreshInterval) refresh()
     }
@@ -175,19 +193,29 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
 
     fun reconnect() {
         if (connected || mutableState.value.busy) return
-        mutableState.value = SchoolState(offlineAvailable = snapshot != null)
+        if (rememberedLogin != null) {
+            resumeSavedLogin()
+        } else {
+            mutableState.value = SchoolState(offlineAvailable = snapshot != null)
+        }
     }
 
     fun disconnect() {
         if (mutableState.value.busy) return
         val syncing = syncJob
+        val resuming = resumeJob
         connected = false
         pending.clear()
         mutableState.value = SchoolState(busy = true)
         viewModelScope.launch {
             syncing?.cancelAndJoin()
+            resuming?.cancelAndJoin()
             connector.disconnect()
-            withContext(Dispatchers.IO) { cache.clear() }
+            withContext(Dispatchers.IO) {
+                runCatching { loginStore.clear() }
+                cache.clear()
+            }
+            rememberedLogin = null
             snapshot = null
             failures.clear()
             refreshedWeeks.clear()
@@ -195,7 +223,9 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         }
     }
 
-    private fun connect(role: Role, demo: Boolean = false, logIn: suspend () -> SchoolAccount) {
+    private fun connect(
+        role: Role, demo: Boolean = false, rememberLogin: Boolean = true, logIn: suspend () -> SchoolAccount,
+    ) {
         val current = mutableState.value
         if (current.busy) return
         mutableState.value = current.copy(busy = true, error = null)
@@ -203,17 +233,14 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
             try {
                 val account = logIn()
                 if (account.learners.isEmpty()) throw ConnectionIssue("child")
-                val session = Session(role, demo, account.learners, account.key)
-                val previous = snapshot?.takeIf { it.session.accountKey == account.key }
-                val childIds = account.learners.map(Learner::id).toSet()
-                val saved = SchoolSnapshot(session, previous?.results.orEmpty().filterKeys { it.childId in childIds })
-                snapshot = saved
-                failures.clear()
-                refreshedWeeks.clear()
-                save(saved, replaceAccount = previous == null)
-                connected = true
-                mutableState.value = sessionState(session)
-                refresh()
+                val login = account.login?.takeIf { rememberLogin }?.let { RememberedPronoteLogin(account.key, demo, it) }
+                val savedLogin = persistLogin(login)
+                val notice = when {
+                    !savedLogin -> "La connexion n’a pas pu être enregistrée sur ce téléphone."
+                    rememberLogin && login == null -> "PRONOTE n’a pas fourni de jeton de reconnexion pour ce compte."
+                    else -> null
+                }
+                finishConnection(account, role, demo, notice)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (issue: ConnectionIssue) {
@@ -224,12 +251,90 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         })
     }
 
+    private fun resumeSavedLogin() {
+        val saved = rememberedLogin ?: return
+        if (resumeJob != null || connected) return
+        lastResumeAt = SystemClock.elapsedRealtime()
+        mutableState.value = mutableState.value.copy(reconnecting = true, loginNotice = null)
+        resumeJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val account = connector.resume(saved)
+                val renewed = account.login?.let { RememberedPronoteLogin(saved.accountKey, saved.demo, it) } ?: saved
+                val persisted = persistLogin(renewed)
+                finishConnection(account, saved.login.role, saved.demo,
+                    if (persisted) null else "La connexion n’a pas pu être enregistrée sur ce téléphone.",
+                    preserveView = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (issue: ConnectionIssue) {
+                if (issue.code in setOf("credentials", "expired", "mfa")) persistLogin(null)
+                resumeFailed(issue.code)
+            } catch (_: Exception) {
+                resumeFailed("unavailable")
+            } finally {
+                resumeJob = null
+            }
+        }
+        resumeJob?.start()
+    }
+
+    private fun resumeFailed(code: String) {
+        val current = mutableState.value
+        mutableState.value = current.copy(
+            busy = false, restoring = false, reconnecting = false,
+            savedLoginAvailable = rememberedLogin != null,
+            error = code.takeIf { current.session == null },
+            loginNotice = if (current.session == null) null else if (rememberedLogin == null) {
+                "La connexion PRONOTE doit être renouvelée."
+            } else {
+                "Reconnexion PRONOTE indisponible pour le moment."
+            },
+        )
+    }
+
+    private suspend fun persistLogin(login: RememberedPronoteLogin?): Boolean {
+        val previous = rememberedLogin
+        val success = withContext(Dispatchers.IO) {
+            runCatching {
+                if (login == null || previous?.accountKey != login.accountKey) loginStore.clear()
+                if (login != null) loginStore.write(login)
+            }.isSuccess
+        }
+        rememberedLogin = login
+        return success
+    }
+
+    private suspend fun finishConnection(
+        account: SchoolAccount, role: Role, demo: Boolean, notice: String?, preserveView: Boolean = false,
+    ) {
+        val session = Session(role, demo, account.learners, account.key)
+        val previous = snapshot?.takeIf { it.session.accountKey == account.key }
+        val childIds = account.learners.map(Learner::id).toSet()
+        val saved = SchoolSnapshot(session, previous?.results.orEmpty().filterKeys { it.childId in childIds })
+        snapshot = saved
+        failures.clear()
+        refreshedWeeks.clear()
+        save(saved, replaceAccount = previous == null)
+        connected = true
+        val current = mutableState.value
+        val previousFilter = avatarFilter
+        val fresh = sessionState(session)
+        mutableState.value = if (preserveView && current.session?.accountKey == account.key) {
+            avatarFilter = session.learners.singleOrNull() ?: session.learners.firstOrNull { it.id == previousFilter?.id }
+            fresh.copy(section = current.section, period = current.period, scheduleDate = current.scheduleDate,
+                learner = session.learners.singleOrNull() ?: session.learners.firstOrNull { it.id == current.learner?.id },
+                loginNotice = notice)
+        } else fresh.copy(loginNotice = notice)
+        refresh()
+    }
+
     private fun sessionState(session: Session): SchoolState {
         val colors = session.learners.mapIndexed { index, learner ->
             learner.avatarKey to avatarSettings.getInt(learner.avatarKey, index)
         }.toMap()
         avatarFilter = session.learners.singleOrNull()
-        return SchoolState(session, avatarFilter, avatarColors = colors, offline = !connected)
+        return SchoolState(session, avatarFilter, avatarColors = colors, offline = !connected,
+            savedLoginAvailable = rememberedLogin != null)
     }
 
     private fun changeView(next: SchoolState) {

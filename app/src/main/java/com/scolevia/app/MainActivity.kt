@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -330,6 +331,7 @@ private fun DirectForm(role: Role, state: SchoolState, model: SchoolViewModel) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var accountPin by remember { mutableStateOf("") }
+    var rememberLogin by rememberSaveable { mutableStateOf(true) }
     FormTitle("Connexion " + role.label, "Renseigne l’adresse directe de ton espace PRONOTE. Avec un ENT ou ÉduConnect, utilise le QR code de ton espace PRONOTE.")
     state.error?.let { ErrorMessage(it) }
     OutlinedTextField(
@@ -341,8 +343,9 @@ private fun DirectForm(role: Role, state: SchoolState, model: SchoolViewModel) {
         label = { Text("Identifiant PRONOTE") })
     SecretField("Mot de passe PRONOTE", password, !state.busy) { password = it }
     SecretField("PIN du compte (facultatif)", accountPin, !state.busy, numeric = true) { accountPin = it }
+    RememberLoginChoice(rememberLogin, !state.busy, "Les identifiants sont chiffrés sur ce téléphone.") { rememberLogin = it }
     PrimaryAction("Se connecter", !state.busy && url.isNotBlank() && username.isNotBlank() && password.isNotEmpty(), {
-        model.signIn(role, url, username.trim(), password, accountPin)
+        model.signIn(role, url, username.trim(), password, accountPin, rememberLogin)
     })
 }
 
@@ -350,6 +353,7 @@ private fun DirectForm(role: Role, state: SchoolState, model: SchoolViewModel) {
 private fun QrForm(role: Role, state: SchoolState, qr: String?, model: SchoolViewModel, scan: () -> Unit) {
     var pin by remember(qr) { mutableStateOf("") }
     var accountPin by remember(qr) { mutableStateOf("") }
+    var rememberLogin by rememberSaveable { mutableStateOf(true) }
     FormTitle(
         "Associer l’espace " + role.label,
         if (qr != null) "Saisis les quatre chiffres choisis en générant le QR code dans PRONOTE."
@@ -359,12 +363,26 @@ private fun QrForm(role: Role, state: SchoolState, qr: String?, model: SchoolVie
     if (qr != null) {
         SecretField("Code à 4 chiffres du QR", pin, !state.busy, numeric = true) { pin = it.take(4) }
         SecretField("PIN du compte (facultatif)", accountPin, !state.busy, numeric = true) { accountPin = it }
+        RememberLoginChoice(rememberLogin, !state.busy, "Le jeton PRONOTE est chiffré sur ce téléphone.") { rememberLogin = it }
         PrimaryAction("Associer le compte", !state.busy && pin.length == 4, {
-            model.pair(role, qr, pin, accountPin)
+            model.pair(role, qr, pin, accountPin, rememberLogin)
         })
     }
     OutlinedButton(onClick = scan, enabled = !state.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
         Text(if (qr == null) "Scanner le QR code" else "Scanner un autre QR code")
+    }
+}
+
+@Composable
+private fun RememberLoginChoice(checked: Boolean, enabled: Boolean, detail: String, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .toggleable(checked, enabled = enabled, role = SemanticRole.Checkbox, onValueChange = onChange),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Checkbox(checked, onCheckedChange = null, enabled = enabled)
+        Column {
+            Text("Garder la connexion sur ce téléphone", style = MaterialTheme.typography.bodyMedium)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
