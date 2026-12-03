@@ -28,7 +28,7 @@ class PronoteConnector : SchoolConnector {
         active = null
         val session = PronoteSession(address(url, role), role)
         session.signIn(username, password, accountPin)
-        connected(session)
+        connected(session, role, username)
     }
 
     override suspend fun pair(role: Role, qr: String, pin: String, accountPin: String, deviceId: String) = run {
@@ -55,9 +55,9 @@ class PronoteConnector : SchoolConnector {
         if ((security?.optInt("mode") ?: 0) != 0 && savedToken.isNotBlank()) {
             val paired = PronoteSession(page, role)
             paired.signIn(username, savedToken, accountPin, deviceId, mobile = 2, priorBrowser = session.browserId)
-            connected(paired)
+            connected(paired, role, username)
         } else {
-            connected(session)
+            connected(session, role, username)
         }
     }
 
@@ -81,7 +81,7 @@ class PronoteConnector : SchoolConnector {
         (active ?: throw ConnectionIssue("expired")).downloadHomework(resource, target)
     }
 
-    private fun connected(session: PronoteSession): List<Learner> {
+    private fun connected(session: PronoteSession, role: Role, username: String): SchoolAccount {
         val learners = session.resources.map {
             val group = it.optJSONObject("classeDEleve")
             val id = it.getString("N")
@@ -94,7 +94,7 @@ class PronoteConnector : SchoolConnector {
                 first, session.avatarKey(id), if (it.optBoolean("avecPhoto")) session.photo(id) else null)
         }
         active = session
-        return learners
+        return SchoolAccount(session.avatarKey("${role.key}\u0000$username"), learners)
     }
 
     private fun grades(
@@ -185,11 +185,12 @@ class PronoteConnector : SchoolConnector {
     }
 
     private fun homework(session: PronoteSession, child: JSONObject, today: LocalDate): SchoolContent.Agenda {
+        val start = today.minusDays(HomeworkHistoryDays)
         val end = today.plusDays(6)
-        val payload = obj("domaine" to obj("_T" to 8, "V" to "[${week(session, today)}..${week(session, end)}]"))
+        val payload = obj("domaine" to obj("_T" to 8, "V" to "[${week(session, start)}..${week(session, end)}]"))
         val response = session.call("PageCahierDeTexte", payload, 88, child)
         val items = response.array("ListeTravauxAFaire").objects().mapNotNull { item ->
-            val day = date(item.value("PourLe"))?.takeIf { it in today..end } ?: return@mapNotNull null
+            val day = date(item.value("PourLe"))?.takeIf { it in start..end } ?: return@mapNotNull null
             val resources = homeworkResources(session, item).toMutableList()
             val description = Html.fromHtml(item.value("descriptif"), Html.FROM_HTML_MODE_COMPACT, { source ->
                 session.homeworkLink(source)?.let { url ->

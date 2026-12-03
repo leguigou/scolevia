@@ -9,7 +9,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -32,6 +38,31 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+@Composable
+internal fun SchoolSyncCard(sync: SchoolSync, modifier: Modifier, dismiss: () -> Unit) {
+    val section = when (sync.section) {
+        Section.Grades -> "Notes et moyennes"
+        Section.Homework -> "Devoirs et consignes"
+        Section.Schedule -> "Emploi du temps"
+        Section.Home -> "Informations scolaires"
+    }
+    Surface(modifier.widthIn(max = 350.dp), shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer, shadowElevation = 6.dp) {
+        Row(Modifier.padding(start = 14.dp, top = 7.dp, bottom = 7.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(Modifier.size(21.dp), strokeWidth = 2.dp)
+            Column(Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite }) {
+                Text("Actualisation PRONOTE", style = MaterialTheme.typography.titleSmall)
+                Text(listOfNotNull(section, sync.learnerName).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+            }
+            IconButton(onClick = dismiss) {
+                Icon(Icons.Outlined.Close, "Masquer la progression")
+            }
+        }
+    }
+}
 
 @Composable
 internal fun Loading(label: String, detail: String? = null) {

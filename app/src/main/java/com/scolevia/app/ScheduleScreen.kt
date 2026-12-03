@@ -112,10 +112,14 @@ internal fun ScheduleScreen(
                 Icon(Icons.Outlined.Today, "Aujourd’hui")
             }
         }
-        if (state.busy) Loading("Chargement depuis PRONOTE…")
+        if (state.loadingContent) Loading("Chargement de l’emploi du temps…")
         if (state.error != null) {
             DashboardError(state.error, model)
-        } else if (schedule != null) {
+        }
+        if (state.offline && schedule == null) {
+            EmptyList("Aucun emploi du temps enregistré pour cette semaine.")
+        }
+        if (schedule != null) {
             val dates = if (week) (0L..6L).map(monday::plusDays).filter { day ->
                 day.dayOfWeek.value <= 5 || day == date || schedule.lessons.any { it.date == day }
             } else listOf(date)

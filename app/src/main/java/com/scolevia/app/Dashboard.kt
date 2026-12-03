@@ -39,9 +39,10 @@ internal fun Dashboard(state: SchoolState, model: SchoolViewModel, modifier: Mod
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 24.dp),
     ) {
         if (session.demo) item { DemoLabel() }
+        state.error?.let { error -> item { DashboardError(error, model) } }
         when {
-            state.busy -> item { Loading("Chargement depuis PRONOTE…") }
-            state.error != null -> item { DashboardError(state.error, model) }
+            state.loadingContent -> item { Loading("Chargement des notes…") }
+            state.offline && state.content == null -> item { EmptyList("Aucune note enregistrée pour cette période.") }
             else -> when (val content = state.content) {
                 is SchoolContent.Grades -> gradeResults(listOf(null to content), state, model, bySubject, { bySubject = it },
                     expandedDiscipline) { expandedDiscipline = it }
@@ -117,7 +118,7 @@ private fun AverageLine(average: GradeAverage, learner: Learner?, colors: Map<St
 internal fun DashboardError(error: String, model: SchoolViewModel) {
     ErrorMessage(error)
     if (error == "expired") {
-        TextButton(onClick = model::disconnect) { Text("Revenir à la connexion") }
+        TextButton(onClick = model::reconnect) { Text("Se reconnecter") }
     } else {
         TextButton(onClick = model::refresh) { Text("Réessayer") }
     }
