@@ -122,6 +122,7 @@ internal fun SchoolNavigation(
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showChildren by rememberSaveable { mutableStateOf(false) }
     var showNotifications by rememberSaveable { mutableStateOf(false) }
+    var showLoginPin by remember { mutableStateOf(false) }
     var hiddenSync by rememberSaveable { mutableStateOf<Long?>(null) }
     val colors = MaterialTheme.colorScheme
 
@@ -187,7 +188,8 @@ internal fun SchoolNavigation(
                     SchoolHeader(
                         state = state, onAvatar = model::toggleLearner,
                         openMenu = { scope.launch { drawer.open() } },
-                        openNotifications = { showNotifications = true }, refresh = model::refresh,
+                        openNotifications = { showNotifications = true },
+                        refresh = { if (state.loginPinRequired) showLoginPin = true else model.refresh() },
                     )
                     if (state.offline || state.loginNotice != null) {
                         Surface(color = colors.secondaryContainer, contentColor = colors.onSecondaryContainer) {
@@ -202,8 +204,14 @@ internal fun SchoolNavigation(
                                         Text(if (state.reconnecting) "Reconnexion à PRONOTE…" else "Données enregistrées",
                                             Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                                         if (!state.reconnecting) {
-                                            TextButton(onClick = model::reconnect) {
-                                                Text(if (state.savedLoginAvailable) "Réessayer" else "Reconnecter")
+                                            TextButton(onClick = {
+                                                if (state.loginPinRequired) showLoginPin = true else model.reconnect()
+                                            }) {
+                                                Text(when {
+                                                    state.loginPinRequired -> "Valider le PIN"
+                                                    state.savedLoginAvailable -> "Réessayer"
+                                                    else -> "Reconnecter"
+                                                })
                                             }
                                         }
                                     }
@@ -233,6 +241,9 @@ internal fun SchoolNavigation(
         }
     }
 
+    if (showLoginPin && state.loginPinRequired) {
+        ResumePinDialog(dismiss = { showLoginPin = false }, submit = model::resumeWithPin)
+    }
     if (showSettings) {
         AlertDialog(
             onDismissRequest = { showSettings = false },

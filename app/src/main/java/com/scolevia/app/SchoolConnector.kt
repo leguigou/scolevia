@@ -97,7 +97,7 @@ internal interface SchoolConnector {
     suspend fun demo(role: Role): SchoolAccount
     suspend fun signIn(role: Role, url: String, username: String, password: String, accountPin: String): SchoolAccount
     suspend fun pair(role: Role, qr: String, pin: String, accountPin: String, deviceId: String): SchoolAccount
-    suspend fun resume(saved: RememberedPronoteLogin): SchoolAccount
+    suspend fun resume(saved: RememberedPronoteLogin, accountPin: String): SchoolAccount
     suspend fun read(
         section: Section, childId: String, period: String?, scheduleDate: LocalDate? = null,
         includeGradeReport: Boolean = true,

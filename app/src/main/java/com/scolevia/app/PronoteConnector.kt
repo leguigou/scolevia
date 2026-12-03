@@ -73,13 +73,13 @@ internal class PronoteConnector : SchoolConnector {
         }
     }
 
-    override suspend fun resume(saved: RememberedPronoteLogin): SchoolAccount = run {
+    override suspend fun resume(saved: RememberedPronoteLogin, accountPin: String): SchoolAccount = run {
         active = null
         val login = saved.login
         val page = address(login.url, login.role, mobile = login.mobile)
         val session = PronoteSession(page, login.role)
         if (accountKey(session, login.role, login.username) != saved.accountKey) throw ConnectionIssue("credentials")
-        val auth = session.signIn(login.username, login.secret, pin = "", device = login.deviceId,
+        val auth = session.signIn(login.username, login.secret, pin = accountPin, device = login.deviceId,
             mobile = if (login.mobile) 2 else 0, priorBrowser = login.browserId)
         val secret = if (login.mobile) mobileToken(auth) ?: login.secret else login.secret
         val renewed = PronoteLogin(login.role, page.toString(), login.username, secret,

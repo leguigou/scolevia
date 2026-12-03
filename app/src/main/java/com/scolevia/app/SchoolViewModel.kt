@@ -41,6 +41,7 @@ data class SchoolState(
     val restoring: Boolean = false,
     val reconnecting: Boolean = false,
     val savedLoginAvailable: Boolean = false,
+    val loginPinRequired: Boolean = false,
     val loginNotice: String? = null,
 )
 
@@ -142,7 +143,7 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
     }
 
     fun refreshIfStale() {
-        if (!connected && rememberedLogin != null && mutableState.value.session != null &&
+        if (!connected && rememberedLogin != null && mutableState.value.session != null && !mutableState.value.loginPinRequired &&
             lastResumeAt?.let { SystemClock.elapsedRealtime() - it >= ForegroundRefreshInterval } == true
         ) {
             resumeSavedLogin()
@@ -251,14 +252,21 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         })
     }
 
-    private fun resumeSavedLogin() {
+    fun resumeWithPin(pin: String) {
+        if (mutableState.value.loginPinRequired && pin.isNotBlank()) resumeSavedLogin(pin)
+    }
+
+    private fun resumeSavedLogin(accountPin: String = "") {
         val saved = rememberedLogin ?: return
         if (resumeJob != null || connected) return
         lastResumeAt = SystemClock.elapsedRealtime()
-        mutableState.value = mutableState.value.copy(reconnecting = true, loginNotice = null)
+        val current = mutableState.value
+        val opening = current.session == null
+        mutableState.value = current.copy(reconnecting = true, restoring = opening, busy = opening,
+            loginPinRequired = false, loginNotice = null)
         resumeJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val account = connector.resume(saved)
+                val account = connector.resume(saved, accountPin)
                 val renewed = account.login?.let { RememberedPronoteLogin(saved.accountKey, saved.demo, it) } ?: saved
                 val persisted = persistLogin(renewed)
                 finishConnection(account, saved.login.role, saved.demo,
@@ -267,7 +275,7 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (issue: ConnectionIssue) {
-                if (issue.code in setOf("credentials", "expired", "mfa")) persistLogin(null)
+                if (issue.code == "credentials" || issue.code == "expired") persistLogin(null)
                 resumeFailed(issue.code)
             } catch (_: Exception) {
                 resumeFailed("unavailable")
@@ -283,11 +291,13 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         mutableState.value = current.copy(
             busy = false, restoring = false, reconnecting = false,
             savedLoginAvailable = rememberedLogin != null,
+            loginPinRequired = code == "mfa",
             error = code.takeIf { current.session == null },
-            loginNotice = if (current.session == null) null else if (rememberedLogin == null) {
-                "La connexion PRONOTE doit être renouvelée."
-            } else {
-                "Reconnexion PRONOTE indisponible pour le moment."
+            loginNotice = when {
+                current.session == null -> null
+                code == "mfa" -> "PRONOTE demande le PIN du compte."
+                rememberedLogin == null -> "La connexion PRONOTE doit être renouvelée."
+                else -> "Reconnexion PRONOTE indisponible pour le moment."
             },
         )
     }

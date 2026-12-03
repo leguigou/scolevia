@@ -202,6 +202,7 @@ private fun ScoleviaApp(
                         offer = offer,
                         openUpdates = openUpdates,
                         showSavedData = if (state.offlineAvailable) model::showSavedData else null,
+                        resumeWithPin = if (state.loginPinRequired) model::resumeWithPin else null,
                     )
                     Setup.Direct -> DirectForm(role, state, model)
                     Setup.Qr -> QrForm(role, state, qr, model, scan)
@@ -250,8 +251,13 @@ private fun Welcome(
     role: Role, busy: Boolean, error: String?, onRole: (Role) -> Unit,
     onQr: () -> Unit, onDirect: () -> Unit, onDemo: () -> Unit,
     offer: AvailableUpdate?, openUpdates: () -> Unit, showSavedData: (() -> Unit)?,
+    resumeWithPin: ((String) -> Unit)?,
 ) {
     if (error != null) ErrorMessage(error)
+    var showPin by remember { mutableStateOf(false) }
+    if (showPin && resumeWithPin != null) {
+        ResumePinDialog(dismiss = { showPin = false }, submit = resumeWithPin)
+    }
     Hero()
     if (offer != null) UpdateBanner(offer, openUpdates)
     Text("Choisir un profil", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
@@ -280,6 +286,11 @@ private fun Welcome(
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (resumeWithPin != null) {
+            OutlinedButton(onClick = { showPin = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text("Valider le PIN du compte")
+            }
+        }
         if (showSavedData != null) {
             OutlinedButton(onClick = showSavedData, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
                 Text("Afficher les données enregistrées")
@@ -371,6 +382,20 @@ private fun QrForm(role: Role, state: SchoolState, qr: String?, model: SchoolVie
     OutlinedButton(onClick = scan, enabled = !state.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
         Text(if (qr == null) "Scanner le QR code" else "Scanner un autre QR code")
     }
+}
+
+@Composable
+internal fun ResumePinDialog(dismiss: () -> Unit, submit: (String) -> Unit) {
+    var pin by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text("Reconnexion à PRONOTE") },
+        text = { SecretField("PIN du compte", pin, enabled = true, numeric = true) { pin = it } },
+        confirmButton = {
+            TextButton(onClick = { submit(pin); dismiss() }, enabled = pin.isNotBlank()) { Text("Valider") }
+        },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Fermer") } },
+    )
 }
 
 @Composable
