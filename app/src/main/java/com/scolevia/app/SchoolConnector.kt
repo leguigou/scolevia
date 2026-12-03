@@ -1,6 +1,7 @@
 package com.scolevia.app
 
 import android.graphics.Bitmap
+import java.io.File
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.DayOfWeek
@@ -36,6 +37,9 @@ internal fun String.withAverageScale(scale: String): String =
     if (isBlank() || scale.isBlank() || scale.trim().replace(',', '.').toDoubleOrNull() == 20.0) this else "$this/$scale"
 
 data class GradeDiscipline(val id: String, val name: String, val average: GradeAverage, val coefficient: String)
+data class HomeworkResource(val name: String, val id: String? = null, val url: String? = null, val image: Boolean = false) {
+    val downloadable get() = id != null || image
+}
 data class AgendaEntry(
     val date: LocalDate,
     val subject: String,
@@ -44,6 +48,7 @@ data class AgendaEntry(
     val done: Boolean,
     val learner: Learner? = null,
     val completionKey: String = "",
+    val resources: List<HomeworkResource> = emptyList(),
 )
 
 data class ScheduledLesson(
@@ -88,5 +93,6 @@ interface SchoolConnector {
         section: Section, childId: String, period: String?, scheduleDate: LocalDate? = null,
         includeGradeReport: Boolean = true,
     ): SchoolContent
+    suspend fun downloadHomework(resource: HomeworkResource, target: File)
     suspend fun disconnect()
 }

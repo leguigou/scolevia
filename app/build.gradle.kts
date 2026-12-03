@@ -13,8 +13,8 @@ android {
         applicationId = "com.scolevia.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 704
-        versionName = "0.7.4"
+        versionCode = 705
+        versionName = "0.7.5"
     }
 
     compileOptions {

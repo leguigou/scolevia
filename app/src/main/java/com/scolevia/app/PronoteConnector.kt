@@ -1,6 +1,8 @@
 package com.scolevia.app
 
 import android.text.Html
+import android.text.style.URLSpan
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -74,6 +76,10 @@ class PronoteConnector : SchoolConnector {
     }
 
     override suspend fun disconnect() = run { active = null }
+
+    override suspend fun downloadHomework(resource: HomeworkResource, target: File) = run {
+        (active ?: throw ConnectionIssue("expired")).downloadHomework(resource, target)
+    }
 
     private fun connected(session: PronoteSession): List<Learner> {
         val learners = session.resources.map {
@@ -184,12 +190,38 @@ class PronoteConnector : SchoolConnector {
         val response = session.call("PageCahierDeTexte", payload, 88, child)
         val items = response.array("ListeTravauxAFaire").objects().mapNotNull { item ->
             val day = date(item.value("PourLe"))?.takeIf { it in today..end } ?: return@mapNotNull null
+            val resources = homeworkResources(session, item).toMutableList()
+            val description = Html.fromHtml(item.value("descriptif"), Html.FROM_HTML_MODE_COMPACT, { source ->
+                session.homeworkLink(source)?.let { url ->
+                    resources.add(HomeworkResource("Image de la consigne", url = url.toString(), image = session.isSchoolUrl(url)))
+                }
+                null
+            }, null)
+            description.getSpans(0, description.length, URLSpan::class.java).forEach { span ->
+                session.homeworkLink(span.url)?.let { url ->
+                    val label = description.subSequence(description.getSpanStart(span), description.getSpanEnd(span)).toString().trim()
+                    resources.add(HomeworkResource(label.ifBlank { url.host }, url = url.toString()))
+                }
+            }
             AgendaEntry(day, item.wrapped("Matiere").optString("L"),
-                Html.fromHtml(item.value("descriptif"), Html.FROM_HTML_MODE_COMPACT).toString().trim(),
-                item.optString("N"), item.optBoolean("TAFFait"))
+                description.toString().replace("\uFFFC", "").trim(), item.optString("N"), item.optBoolean("TAFFait"),
+                resources = resources.distinctBy { it.id ?: it.url })
         }.sortedBy(AgendaEntry::date)
         return SchoolContent.Agenda(items)
     }
+
+    private fun homeworkResources(session: PronoteSession, item: JSONObject): List<HomeworkResource> =
+        item.array("ListePieceJointe").objects().mapNotNull { attachment ->
+            val name = attachment.optString("L").trim()
+            when (attachment.optInt("G", -1)) {
+                1 -> attachment.optString("N").takeIf(String::isNotBlank)?.let {
+                    HomeworkResource(name.ifBlank { "Document" }, id = it)
+                }
+                0 -> session.homeworkLink(attachment.value("url").ifBlank { (attachment.opt("url") as? String).orEmpty().ifBlank { name } })
+                    ?.let { HomeworkResource(name.ifBlank { it.host }, url = it.toString()) }
+                else -> null
+            }
+        }
 
     private fun schedule(session: PronoteSession, child: JSONObject, monday: LocalDate): SchoolContent.Schedule {
         val firstMonday = date(session.general.value("PremierLundi")) ?: throw ConnectionIssue("unavailable")

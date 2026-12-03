@@ -24,16 +24,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role as SemanticRole
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 
-private val HomeworkDate = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRANCE)
+internal val HomeworkDate = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRANCE)
 
 private enum class HomeworkFilter(val label: String, val empty: String) {
     All("Tous", "Aucun devoir sur cette période."),
@@ -46,6 +48,8 @@ private enum class HomeworkFilter(val label: String, val empty: String) {
 internal fun HomeworkScreen(state: SchoolState, model: SchoolViewModel, modifier: Modifier) {
     var filter by rememberSaveable { mutableStateOf(HomeworkFilter.All) }
     var collapsed by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var keptVisible by remember(state.learner?.id) { mutableStateOf(emptySet<String>()) }
+    var selectedKey by rememberSaveable { mutableStateOf<String?>(null) }
     val list = rememberLazyListState()
     LaunchedEffect(filter, state.learner?.id) { list.scrollToItem(0) }
     val assignments = (state.content as? SchoolContent.Agenda)?.items.orEmpty()
@@ -56,7 +60,9 @@ internal fun HomeworkScreen(state: SchoolState, model: SchoolViewModel, modifier
         item {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 HomeworkFilter.entries.forEachIndexed { index, option ->
-                    SegmentedButton(selected = filter == option, onClick = { filter = option },
+                    SegmentedButton(selected = filter == option, onClick = {
+                        if (filter != option) { keptVisible = emptySet(); filter = option }
+                    },
                         shape = SegmentedButtonDefaults.itemShape(index, HomeworkFilter.entries.size),
                         icon = {}) { Text(option.label, maxLines = 1) }
                 }
@@ -68,7 +74,13 @@ internal fun HomeworkScreen(state: SchoolState, model: SchoolViewModel, modifier
             else -> {
                 var hasVisible = false
                 assignments.groupBy(AgendaEntry::date).toSortedMap().forEach { (date, entries) ->
-                    val matching = entries.filter { filter == HomeworkFilter.All || it.done == (filter == HomeworkFilter.Done) }.toSet()
+                    val matching = entries.filter { entry ->
+                        when (filter) {
+                            HomeworkFilter.All -> true
+                            HomeworkFilter.Pending -> !entry.done || entry.completionKey in keptVisible
+                            HomeworkFilter.Done -> entry.done
+                        }
+                    }.toSet()
                     if (matching.isEmpty()) return@forEach
                     hasVisible = true
                     item(key = "date/$date") { HomeworkDay(date, entries.count(AgendaEntry::done), entries.size) }
@@ -81,13 +93,19 @@ internal fun HomeworkScreen(state: SchoolState, model: SchoolViewModel, modifier
                             HomeworkGroup(subject.ifBlank { "Devoirs" }, group.count(AgendaEntry::done), group.size,
                                 visible, expanded, state.avatarColors, onExpand = {
                                     collapsed = ArrayList(if (expanded) collapsed + key else collapsed - key)
-                                }, onCheck = model::setHomeworkDone)
+                                }, onCheck = { entry, done ->
+                                    if (filter == HomeworkFilter.Pending && done) keptVisible = keptVisible + entry.completionKey
+                                    model.setHomeworkDone(entry, done)
+                                }, onOpen = { selectedKey = it.completionKey })
                         }
                     }
                 }
                 if (!hasVisible) item { EmptyList(if (assignments.isEmpty()) HomeworkFilter.All.empty else filter.empty) }
             }
         }
+    }
+    assignments.firstOrNull { it.completionKey == selectedKey }?.let { entry ->
+        HomeworkDetail(entry, model) { selectedKey = null }
     }
 }
 
@@ -114,6 +132,7 @@ private fun HomeworkDay(date: LocalDate, done: Int, total: Int) {
 private fun HomeworkGroup(
     subject: String, done: Int, total: Int, entries: List<AgendaEntry>, expanded: Boolean, avatarColors: Map<String, Int>,
     onExpand: () -> Unit, onCheck: (AgendaEntry, Boolean) -> Unit,
+    onOpen: (AgendaEntry) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.surface.luminance() < 0.5f
@@ -145,28 +164,36 @@ private fun HomeworkGroup(
                         contentDescription = null, modifier = Modifier.size(18.dp), tint = colors.onSurfaceVariant)
                 }
             }
-            if (expanded) entries.forEach { entry -> HomeworkTask(entry, avatarColors) { onCheck(entry, it) } }
+            if (expanded) entries.forEach { entry ->
+                HomeworkTask(entry, avatarColors, onOpen = { onOpen(entry) }) { onCheck(entry, it) }
+            }
         }
     }
 }
 
 @Composable
-private fun HomeworkTask(entry: AgendaEntry, avatarColors: Map<String, Int>, onCheck: (Boolean) -> Unit) {
+private fun HomeworkTask(entry: AgendaEntry, avatarColors: Map<String, Int>, onOpen: () -> Unit, onCheck: (Boolean) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().toggleable(entry.done, role = SemanticRole.Checkbox, onValueChange = onCheck)
-        .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 9.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Surface(Modifier.size(24.dp), shape = CircleShape,
-            color = if (entry.done) colors.primary else Color.Transparent,
-            border = if (entry.done) null else BorderStroke(1.dp, colors.outline)) {
-            if (entry.done) Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(17.dp), tint = colors.onPrimary)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(48.dp).semantics {
+            contentDescription = if (entry.done) "Marquer le devoir à faire" else "Marquer le devoir terminé"
+        }.toggleable(entry.done, role = SemanticRole.Checkbox, onValueChange = onCheck), contentAlignment = Alignment.Center) {
+            Surface(Modifier.size(24.dp), shape = CircleShape,
+                color = if (entry.done) colors.primary else Color.Transparent,
+                border = if (entry.done) null else BorderStroke(1.dp, colors.outline)) {
+                if (entry.done) Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(17.dp), tint = colors.onPrimary)
+                }
             }
         }
-        Text(entry.detail.ifBlank { "Consigne indisponible" }, Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (entry.done) colors.onSurfaceVariant else colors.onSurface,
-            textDecoration = if (entry.done) TextDecoration.LineThrough else TextDecoration.None)
-        entry.learner?.let { LearnerAvatar(it, avatarColors[it.avatarKey] ?: 0, 26.dp) }
+        Row(Modifier.weight(1f).clickable(onClickLabel = "Ouvrir le devoir", onClick = onOpen).heightIn(min = 48.dp)
+            .padding(start = 4.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(entry.detail.ifBlank { if (entry.resources.isEmpty()) "Consigne indisponible" else "Voir les documents" },
+                Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                color = if (entry.done) colors.onSurfaceVariant else colors.onSurface,
+                textDecoration = if (entry.done) TextDecoration.LineThrough else TextDecoration.None)
+            entry.learner?.let { LearnerAvatar(it, avatarColors[it.avatarKey] ?: 0, 24.dp) }
+        }
     }
 }
