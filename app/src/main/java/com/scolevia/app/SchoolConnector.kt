@@ -50,6 +50,16 @@ data class AgendaEntry(
     val learner: Learner? = null,
     val completionKey: String = "",
     val resources: List<HomeworkResource> = emptyList(),
+    val assigned: LocalDate = date,
+)
+
+data class JournalEntry(
+    val date: LocalDate, val subject: String, val teacher: String, val title: String, val detail: String,
+    val resources: List<HomeworkResource>, val time: LocalTime? = null, val learner: Learner? = null,
+)
+
+data class CourseResource(
+    val subject: String, val date: LocalDate?, val file: HomeworkResource, val learner: Learner? = null,
 )
 
 data class ScheduledLesson(
@@ -65,6 +75,7 @@ data class ScheduledLesson(
     val cancelled: Boolean = false,
     val replacement: Boolean = false,
     val activity: Boolean = false,
+    val audienceLabel: String = "",
 ) {
     val notice: String get() = status.ifBlank { if (cancelled) "Annulé" else "" }
 }
@@ -85,7 +96,11 @@ sealed interface SchoolContent {
         val disciplines: List<GradeDiscipline> = emptyList(),
     ) : SchoolContent
     data class FamilyGrades(val children: List<Pair<Learner, Grades>>) : SchoolContent
-    data class Agenda(val items: List<AgendaEntry>) : SchoolContent
+    data class Agenda(
+        val items: List<AgendaEntry>,
+        val journal: List<JournalEntry>? = null,
+        val resources: List<CourseResource>? = null,
+    ) : SchoolContent
     data class Schedule(
         val start: LocalDate, val lessons: List<ScheduledLesson>, val slots: List<LocalTime> = emptyList(),
     ) : SchoolContent

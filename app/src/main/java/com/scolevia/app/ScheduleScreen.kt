@@ -1,5 +1,6 @@
 package com.scolevia.app
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -10,6 +11,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
@@ -41,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.Duration
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.abs
@@ -134,21 +137,55 @@ internal fun ScheduleScreen(
     }
     selected?.let { lesson ->
         AlertDialog(
-            onDismissRequest = { selected = null }, title = { Text(lesson.subject) },
+            onDismissRequest = { selected = null },
+            title = { Text(if (lesson.activity) "Activité pédagogique" else lesson.subject) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (lesson.replacement) ScheduleBadge(lesson.notice)
                     Text(lesson.date.format(FullDay).replaceFirstChar { it.titlecase(Locale.FRANCE) })
                     Text(lesson.hours.ifBlank { "Horaire indisponible" })
                     lesson.learner?.let { LearnerAvatar(it, state.avatarColors[it.avatarKey] ?: 0, 28.dp) }
-                    if (lesson.room.isNotBlank()) Text("Salle · ${lesson.room}")
-                    if (lesson.teacher.isNotBlank()) Text("Enseignant · ${lesson.teacher}")
-                    if (lesson.group.isNotBlank()) Text("Groupe · ${lesson.group}")
-                    if (lesson.notice.isNotBlank()) Text(lesson.notice,
-                        color = if (lesson.cancelled) colors.error else colors.primary)
+                    if (lesson.activity) {
+                        ScheduleDetailField("Motif", lesson.subject)
+                        ScheduleDetailField(lesson.audienceLabel.ifBlank { "Classe ou groupe" }, lesson.group)
+                        val duration = if (lesson.start != null && lesson.end != null && lesson.end > lesson.start) {
+                            val minutes = Duration.between(lesson.start, lesson.end).toMinutes()
+                            "${minutes / 60} h ${(minutes % 60).toString().padStart(2, '0')}"
+                        } else ""
+                        ScheduleDetailField("Durée du créneau", duration)
+                        ScheduleDetailField("Accompagnateurs", lesson.teacher)
+                        ScheduleDetailField("Lieu", lesson.room)
+                        if (lesson.cancelled) Text(lesson.notice, color = colors.error)
+                    } else {
+                        if (lesson.room.isNotBlank()) Text("Salle · ${lesson.room}")
+                        if (lesson.teacher.isNotBlank()) Text("Enseignant · ${lesson.teacher}")
+                        if (lesson.group.isNotBlank()) Text("Groupe · ${lesson.group}")
+                        if (lesson.notice.isNotBlank() && !lesson.replacement) {
+                            Text(lesson.notice, color = if (lesson.cancelled) colors.error else colors.primary)
+                        }
+                    }
                 }
             },
             confirmButton = { TextButton(onClick = { selected = null }) { Text("Fermer") } },
         )
+    }
+}
+
+@Composable
+private fun ScheduleDetailField(label: String, value: String) {
+    if (value.isBlank()) return
+    Column {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun ScheduleBadge(label: String, compact: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
+    Surface(shape = CircleShape, color = colors.primaryContainer, contentColor = colors.onPrimaryContainer) {
+        Text(label, Modifier.padding(horizontal = if (compact) 3.dp else 6.dp, vertical = 1.dp),
+            style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -363,7 +400,8 @@ private fun LessonTile(
     val tint = SubjectColors[Math.floorMod(lesson.subject.lowercase(Locale.ROOT).hashCode(), SubjectColors.size)]
     val background = when {
         canceled -> colors.errorContainer
-        lesson.replacement || lesson.activity -> colors.secondaryContainer
+        lesson.activity -> colors.surfaceContainerLow
+        lesson.replacement -> colors.secondaryContainer
         else -> lerp(colors.surfaceContainerHigh, tint, 0.22f)
     }
     val foreground = if (canceled) colors.onErrorContainer else colors.onSurface
@@ -382,9 +420,13 @@ private fun LessonTile(
         lineBreak = LineBreak.Paragraph, hyphens = Hyphens.Auto, localeList = LocaleList("fr-FR"),
     ) else MaterialTheme.typography.labelMedium
     Surface(onClick = onClick, color = background, contentColor = foreground, shape = RoundedCornerShape(5.dp),
+        border = if (lesson.activity && !canceled) BorderStroke(1.dp, colors.outlineVariant) else null,
         modifier = modifier.semantics { contentDescription = tileDescription }) {
-        Column(Modifier.fillMaxSize().clip(RoundedCornerShape(5.dp)).padding(horizontal = 4.dp, vertical = 2.dp)) {
-            if (notice.isNotBlank()) {
+        Column(Modifier.fillMaxSize().clip(RoundedCornerShape(5.dp)).padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalArrangement = if (lesson.activity) Arrangement.Center else Arrangement.Top) {
+            if (lesson.replacement) {
+                ScheduleBadge(tileNotice, compact)
+            } else if (notice.isNotBlank()) {
                 Text(tileNotice, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
                     color = if (canceled) foreground else colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             } else if (showTime) {
@@ -393,13 +435,17 @@ private fun LessonTile(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 lesson.learner?.let { LearnerAvatar(it, avatarColors[it.avatarKey] ?: 0, if (compact) 15.dp else 20.dp, describe = false) }
                 Text(label, style = titleStyle, fontWeight = FontWeight.Bold,
-                    maxLines = if (notice.isNotBlank() || showRoom && lesson.room.isNotBlank()) 1 else if (showTime) 2 else 3,
+                    maxLines = if (lesson.activity) 2 else if (notice.isNotBlank() || showRoom && lesson.room.isNotBlank()) 1 else if (showTime) 2 else 3,
                     overflow = TextOverflow.Ellipsis)
             }
             val detail = if (notice.isNotBlank() && showTime) lesson.hours else if (showRoom) lesson.room else ""
             if (detail.isNotBlank()) {
                 Text(detail, style = MaterialTheme.typography.labelSmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (lesson.activity && showRoom && lesson.teacher.isNotBlank()) {
+                Text(lesson.teacher, style = MaterialTheme.typography.labelSmall,
+                    color = if (canceled) foreground else colors.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }

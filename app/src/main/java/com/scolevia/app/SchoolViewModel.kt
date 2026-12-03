@@ -497,11 +497,20 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         val content = if (results.isEmpty()) null else when (current.section) {
             Section.Grades -> if (learners.size == 1) results.single().second else
                 SchoolContent.FamilyGrades(results.map { (child, data) -> child to data as SchoolContent.Grades })
-            Section.Homework -> SchoolContent.Agenda(results.flatMap { (child, data) ->
-                prepareHomework((data as SchoolContent.Agenda).items, child).map {
-                    if (learners.size == 1) it else it.copy(learner = child)
-                }
-            }.sortedBy(AgendaEntry::date))
+            Section.Homework -> {
+                val agendas = results.map { (child, data) -> child to data as SchoolContent.Agenda }
+                SchoolContent.Agenda(
+                    agendas.flatMap { (child, agenda) ->
+                        prepareHomework(agenda.items, child).map { if (learners.size == 1) it else it.copy(learner = child) }
+                    }.sortedBy(AgendaEntry::date),
+                    agendas.filter { it.second.journal != null }.takeIf { it.isNotEmpty() }?.flatMap { (child, agenda) ->
+                        agenda.journal.orEmpty().map { if (learners.size == 1) it else it.copy(learner = child) }
+                    },
+                    agendas.filter { it.second.resources != null }.takeIf { it.isNotEmpty() }?.flatMap { (child, agenda) ->
+                        agenda.resources.orEmpty().map { if (learners.size == 1) it else it.copy(learner = child) }
+                    },
+                )
+            }
             Section.Schedule -> SchoolContent.Schedule(current.scheduleDate.schoolWeekStart(), results.flatMap { (child, data) ->
                 (data as SchoolContent.Schedule).lessons.map { if (learners.size == 1) it else it.copy(learner = child) }
             }, results.flatMap { (_, data) -> (data as SchoolContent.Schedule).slots }.distinct().sorted())

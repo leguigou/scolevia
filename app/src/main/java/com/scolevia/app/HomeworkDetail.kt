@@ -14,7 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.InsertDriveFile
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,10 +29,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.time.LocalDate
 import java.util.Locale
 
 @Composable
 internal fun HomeworkDetail(entry: AgendaEntry, model: SchoolViewModel, dismiss: () -> Unit) {
+    SchoolDocumentDetail(entry.subject.ifBlank { "Détail du devoir" }, entry.date, entry.detail, entry.resources, model, dismiss)
+}
+
+@Composable
+internal fun SchoolDocumentDetail(
+    title: String, date: LocalDate?, detail: String, resources: List<HomeworkResource>,
+    model: SchoolViewModel, dismiss: () -> Unit,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val files = remember { mutableMapOf<HomeworkResource, File>() }
@@ -97,17 +106,19 @@ internal fun HomeworkDetail(entry: AgendaEntry, model: SchoolViewModel, dismiss:
 
     AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text(entry.subject.ifBlank { "Détail du devoir" }) },
+        title = { Text(title) },
         text = {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(entry.date.format(HomeworkDate).replaceFirstChar { it.titlecase(Locale.FRANCE) },
-                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                if (entry.detail.isNotBlank()) Text(entry.detail, style = MaterialTheme.typography.bodyLarge)
-                else if (entry.resources.isEmpty()) Text("Consigne indisponible.")
-                if (entry.resources.isNotEmpty()) {
-                    HorizontalDivider()
+                if (date != null) {
+                    Text(date.format(HomeworkDate).replaceFirstChar { it.titlecase(Locale.FRANCE) },
+                        style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                }
+                if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodyLarge)
+                else if (resources.isEmpty()) Text("Contenu indisponible.")
+                if (resources.isNotEmpty()) {
+                    if (date != null || detail.isNotBlank()) HorizontalDivider()
                     Text("Documents et liens", style = MaterialTheme.typography.titleSmall)
-                    entry.resources.forEach { resource ->
+                    resources.forEach { resource ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                             Row(Modifier.weight(1f).clickable(enabled = !busy, onClickLabel = "Ouvrir") {
                                 if (resource.downloadable) withFile(resource, false) else {
@@ -119,7 +130,7 @@ internal fun HomeworkDetail(entry: AgendaEntry, model: SchoolViewModel, dismiss:
                                 }
                             }.heightIn(min = 48.dp).padding(end = 4.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                                Icon(if (resource.downloadable) Icons.Outlined.InsertDriveFile else Icons.Outlined.Link, null,
+                                Icon(if (resource.downloadable) Icons.AutoMirrored.Outlined.InsertDriveFile else Icons.Outlined.Link, null,
                                     Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                                 Text(resource.name, style = MaterialTheme.typography.bodyMedium)
                             }
