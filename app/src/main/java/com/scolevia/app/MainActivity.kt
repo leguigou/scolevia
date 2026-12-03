@@ -9,7 +9,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -31,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role as SemanticRole
 import androidx.compose.ui.semantics.heading
@@ -45,8 +43,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var appliedBars: Pair<Boolean, Int>? = null
@@ -118,45 +114,12 @@ private fun ScoleviaApp(
     var role by rememberSaveable { mutableStateOf(Role.Parent) }
     var page by rememberSaveable { mutableStateOf(Setup.Welcome) }
     var qr by remember { mutableStateOf<String?>(null) }
-    var imageError by remember { mutableStateOf(false) }
-    var importing by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val resolver = LocalContext.current.contentResolver
     val scanner = rememberLauncherForActivityResult(ScanContract()) { result ->
         result.contents?.let {
             qr = it
             page = Setup.Qr
             model.clearError()
         }
-    }
-    val images = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            importing = true
-            scope.launch {
-                try {
-                    val content = readQrImage(resolver, uri)
-                    if (content == null) imageError = true else {
-                        qr = content
-                        page = Setup.Qr
-                        model.clearError()
-                    }
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    imageError = true
-                } finally {
-                    importing = false
-                }
-            }
-        }
-    }
-    if (imageError) {
-        AlertDialog(
-            onDismissRequest = { imageError = false },
-            title = { Text("QR code introuvable") },
-            text = { Text("Choisis une image nette où le QR code PRONOTE apparaît en entier.") },
-            confirmButton = { TextButton(onClick = { imageError = false }) { Text("Fermer") } },
-        )
     }
     val scan: () -> Unit = {
         scanner.launch(
@@ -184,11 +147,7 @@ private fun ScoleviaApp(
         SchoolNavigation(state, model, mode, onTheme, offer, openUpdates)
         return
     }
-    val progress = when {
-        importing -> "Lecture du QR code…"
-        state.busy -> "Connexion à PRONOTE…"
-        else -> null
-    }
+    val progress = if (state.busy) "Connexion à PRONOTE…" else null
     val formScroll = rememberScrollState()
     LaunchedEffect(page, state.error) {
         formScroll.scrollTo(0)
@@ -225,10 +184,9 @@ private fun ScoleviaApp(
             ) {
                 when (page) {
                     Setup.Welcome -> Welcome(
-                        role, state.busy || importing, state.error,
+                        role, state.busy, state.error,
                         onRole = { role = it; model.clearError() },
                         onQr = scan,
-                        onImport = { images.launch(arrayOf("image/*")) },
                         onDirect = { page = Setup.Direct; model.clearError() },
                         onDemo = { model.demo(role) },
                         offer = offer,
@@ -261,7 +219,7 @@ private fun ConnectionStatus(label: String, role: Role, modifier: Modifier) {
 @Composable
 private fun Welcome(
     role: Role, busy: Boolean, error: String?, onRole: (Role) -> Unit,
-    onQr: () -> Unit, onImport: () -> Unit, onDirect: () -> Unit, onDemo: () -> Unit,
+    onQr: () -> Unit, onDirect: () -> Unit, onDemo: () -> Unit,
     offer: AvailableUpdate?, openUpdates: () -> Unit,
 ) {
     if (error != null) ErrorMessage(error)
@@ -295,9 +253,6 @@ private fun Welcome(
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         PrimaryAction("Scanner un QR code PRONOTE", !busy, onClick = onQr) {
             Icon(Icons.Outlined.QrCodeScanner, null, modifier = Modifier.padding(end = 8.dp))
-        }
-        OutlinedButton(onClick = onImport, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Text("Importer une image du QR code")
         }
         OutlinedButton(onClick = onDirect, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
             Icon(Icons.Outlined.Badge, null, modifier = Modifier.padding(end = 8.dp))
