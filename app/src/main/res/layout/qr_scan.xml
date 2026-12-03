@@ -41,13 +41,32 @@
         app:zxing_scanner_layout="@layout/qr_scan_preview" />
 
     <TextView
+        android:id="@+id/qr_scan_status"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:accessibilityLiveRegion="polite"
         android:fontFamily="@font/plus_jakarta_sans"
         android:gravity="center"
         android:paddingHorizontal="24dp"
-        android:paddingVertical="20dp"
+        android:paddingVertical="12dp"
         android:text="@string/qr_scan_hint"
         android:textColor="#BBDBE7"
         android:textSize="15sp" />
+
+    <Button
+        android:id="@+id/qr_scan_import"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="20dp"
+        android:layout_marginBottom="16dp"
+        android:background="@drawable/qr_scan_import_background"
+        android:fontFamily="@font/plus_jakarta_sans"
+        android:minHeight="52dp"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp"
+        android:text="@string/qr_scan_import_image"
+        android:textAllCaps="false"
+        android:textColor="#F2FBFF"
+        android:textSize="15sp"
+        android:textStyle="bold" />
 </LinearLayout>

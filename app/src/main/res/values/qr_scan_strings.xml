@@ -3,4 +3,8 @@
     <string name="qr_scan_title">Scanner le QR code</string>
     <string name="qr_scan_close">Fermer le scanner</string>
     <string name="qr_scan_hint">Place le QR code PRONOTE dans le cadre.</string>
+    <string name="qr_scan_import_image">Importer une image du QR code</string>
+    <string name="qr_scan_reading_image">Lecture du QR code…</string>
+    <string name="qr_scan_no_code">QR code introuvable. Choisis une image nette où le QR code apparaît en entier.</string>
+    <string name="qr_scan_camera_denied">La caméra est désactivée. Tu peux importer une image du QR code.</string>
 </resources>
