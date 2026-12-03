@@ -34,7 +34,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
-internal fun Loading(label: String) {
+internal fun Loading(label: String, detail: String? = null) {
     val colors = MaterialTheme.colorScheme
     val phase = loadingPhase(duration = 1150)
     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp).semantics { liveRegion = LiveRegionMode.Polite },
@@ -52,7 +52,14 @@ internal fun Loading(label: String) {
             }
             BirdMark(colors.primary, Modifier.size(20.dp))
         }
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+        if (detail == null) {
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(label, style = MaterialTheme.typography.titleSmall, color = colors.onSecondaryContainer)
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSecondaryContainer)
+            }
+        }
     }
 }
 
