@@ -184,26 +184,43 @@ private fun ScoleviaApp(
         SchoolNavigation(state, model, mode, onTheme, offer, openUpdates)
         return
     }
+    val progress = when {
+        importing -> "Lecture du QR code…"
+        state.busy -> "Connexion à PRONOTE…"
+        else -> null
+    }
+    val formScroll = rememberScrollState()
+    LaunchedEffect(page, state.error) {
+        formScroll.scrollTo(0)
+    }
     Scaffold(
         modifier = Modifier.imePadding(),
         containerColor = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
         topBar = {
-            if (page != Setup.Welcome) {
-                TopAppBar(
-                    title = { Text("scolévia", style = MaterialTheme.typography.titleLarge) },
-                    navigationIcon = {
-                        IconButton(onClick = goBack, enabled = !state.busy) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Retour")
-                        }
-                    },
-                )
+            if (page != Setup.Welcome || progress != null) Column {
+                if (page != Setup.Welcome) {
+                    TopAppBar(
+                        title = { Text("scolévia", style = MaterialTheme.typography.titleLarge) },
+                        navigationIcon = {
+                            IconButton(onClick = goBack, enabled = !state.busy) {
+                                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Retour")
+                            }
+                        },
+                    )
+                }
+                if (progress != null) {
+                    val safeTop = if (page == Setup.Welcome) {
+                        Modifier.windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
+                    } else Modifier
+                    ConnectionStatus(progress, role, safeTop)
+                }
             }
         },
     ) { insets ->
         Box(Modifier.fillMaxSize().padding(insets), contentAlignment = Alignment.TopCenter) {
             Column(
-                Modifier.widthIn(max = 500.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
+                Modifier.widthIn(max = 500.dp).fillMaxWidth().verticalScroll(formScroll).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 when (page) {
@@ -220,7 +237,22 @@ private fun ScoleviaApp(
                     Setup.Direct -> DirectForm(role, state, model)
                     Setup.Qr -> QrForm(role, state, qr, model, scan)
                 }
-                if (importing) Loading("Lecture du QR code…")
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectionStatus(label: String, role: Role, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Box(modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+        Surface(
+            modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
+            color = colors.secondaryContainer,
+            shape = MaterialTheme.shapes.medium,
+        ) {
+            Box(Modifier.padding(horizontal = 14.dp, vertical = 2.dp)) {
+                Loading(label, "Espace ${role.label}")
             }
         }
     }
@@ -232,6 +264,7 @@ private fun Welcome(
     onQr: () -> Unit, onImport: () -> Unit, onDirect: () -> Unit, onDemo: () -> Unit,
     offer: AvailableUpdate?, openUpdates: () -> Unit,
 ) {
+    if (error != null) ErrorMessage(error)
     Hero()
     if (offer != null) UpdateBanner(offer, openUpdates)
     Text("Choisir un profil", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
@@ -279,8 +312,6 @@ private fun Welcome(
             }
         }
     }
-    if (busy) Loading("Connexion à PRONOTE…")
-    if (error != null) ErrorMessage(error)
 }
 
 @Composable
@@ -312,6 +343,7 @@ private fun DirectForm(role: Role, state: SchoolState, model: SchoolViewModel) {
     var password by remember { mutableStateOf("") }
     var accountPin by remember { mutableStateOf("") }
     FormTitle("Connexion " + role.label, "Renseigne l’adresse directe de ton espace PRONOTE. Avec un ENT ou ÉduConnect, utilise le QR code de ton espace PRONOTE.")
+    state.error?.let { ErrorMessage(it) }
     OutlinedTextField(
         url, { url = it }, Modifier.fillMaxWidth(), enabled = !state.busy, singleLine = true,
         label = { Text("Adresse PRONOTE") }, placeholder = { Text("https://…/pronote/") },
@@ -324,8 +356,6 @@ private fun DirectForm(role: Role, state: SchoolState, model: SchoolViewModel) {
     PrimaryAction("Se connecter", !state.busy && url.isNotBlank() && username.isNotBlank() && password.isNotEmpty(), {
         model.signIn(role, url, username.trim(), password, accountPin)
     })
-    if (state.busy) Loading("Connexion à PRONOTE…")
-    state.error?.let { ErrorMessage(it) }
 }
 
 @Composable
@@ -337,6 +367,7 @@ private fun QrForm(role: Role, state: SchoolState, qr: String?, model: SchoolVie
         if (qr != null) "Saisis les quatre chiffres choisis en générant le QR code dans PRONOTE."
         else "Génère le code dans ton espace PRONOTE depuis un autre écran, puis scanne-le ici.",
     )
+    state.error?.let { ErrorMessage(it) }
     if (qr != null) {
         SecretField("Code à 4 chiffres du QR", pin, !state.busy, numeric = true) { pin = it.take(4) }
         SecretField("PIN du compte (facultatif)", accountPin, !state.busy, numeric = true) { accountPin = it }
@@ -347,8 +378,6 @@ private fun QrForm(role: Role, state: SchoolState, qr: String?, model: SchoolVie
     OutlinedButton(onClick = scan, enabled = !state.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp)) {
         Text(if (qr == null) "Scanner le QR code" else "Scanner un autre QR code")
     }
-    if (state.busy) Loading("Connexion à PRONOTE…")
-    state.error?.let { ErrorMessage(it) }
 }
 
 @Composable
