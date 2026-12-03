@@ -50,7 +50,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -77,7 +76,8 @@ private fun <T> List<LearnerOverview>.homePreviews(
 
 internal fun ScheduledLesson.isUpcomingAt(now: LocalDateTime): Boolean {
     val startTime = start ?: return false
-    if (date != now.toLocalDate()) return false
+    val today = now.toLocalDate()
+    if (date != today) return date > today
     val endTime = end?.takeIf { it > startTime }?.let(date::atTime) ?: date.atTime(startTime).plusMinutes(30)
     return now < endTime
 }
@@ -449,20 +449,34 @@ private fun HomeContent(
             ?: LearnerOverview(learner, grades = null, homework = null, schedule = null)
     }
     val now = currentSchoolTime()
+    LaunchedEffect(now, state.offline) { model.checkUpcomingSchedule(now) }
     val today = now.toLocalDate()
     val tomorrow = today.plusDays(1)
     val currentTime = now.toLocalTime()
     val syncing = state.sync != null
     val upcoming = overview.associate { child ->
-        child.learner.id to child.schedule?.filter { it.isUpcomingAt(now) }?.sortedBy(ScheduledLesson::start)
+        child.learner.id to child.schedule?.filter { it.isUpcomingAt(now) }
+            ?.sortedWith(compareBy(ScheduledLesson::date, ScheduledLesson::start))
     }
     val cancellations = overview.mapNotNull { child ->
-        upcoming[child.learner.id]?.firstOrNull(ScheduledLesson::cancelled)?.let { child.learner to it }
+        upcoming[child.learner.id]?.firstOrNull { it.date == today && it.cancelled }?.let { child.learner to it }
     }.sortedBy { it.second.start }
-    val topLessons = overview.homePreviews(syncing, "Emploi du temps indisponible.", "Aucun cours à venir aujourd’hui.",
+    val lookingAhead = state.sync?.section == Section.Schedule
+    val topLessons = overview.homePreviews(syncing, "Emploi du temps indisponible.",
+        if (lookingAhead) "Recherche des prochains cours…" else "Aucun prochain cours disponible.",
         limit = if (showAvatars) 2 else 3) {
-        upcoming[it.learner.id]?.filterNot(ScheduledLesson::cancelled)
-    }.sortedBy { it.entry?.start ?: LocalTime.MAX }
+        upcoming[it.learner.id]?.filterNot(ScheduledLesson::cancelled)?.let { lessons ->
+            val nextDate = lessons.firstOrNull()?.date
+            lessons.takeWhile { it.date == nextDate }
+        }
+    }
+    val lessonsByDay = topLessons.mapNotNull { (learner, entry) -> entry?.let { learner to it } }
+        .groupBy { it.second.date }.toSortedMap()
+    fun dateLabel(day: LocalDate): String = when (day) {
+        today -> "Aujourd’hui"
+        tomorrow -> "Demain"
+        else -> day.format(HeaderDate).replaceFirstChar { it.titlecase(Locale.FRANCE) }
+    }
     val latestGrades = overview.homePreviews(syncing, "Notes indisponibles.", "Aucune note publiée pour cette période.") {
         it.grades?.sortedByDescending(Grade::received)
     }
@@ -514,14 +528,14 @@ private fun HomeContent(
                     }
                 }
                 item {
-                    OverviewPanel("Aujourd’hui", Section.Schedule.icon, { model.show(Section.Schedule) }) {
-                        topLessons.forEachIndexed { index, (learner, entry, message) ->
-                            if (index > 0) PreviewDivider()
-                            val avatar = previewAvatar(learner, showAvatars, state.avatarColors)
-                            if (entry == null) {
-                                PreviewEmpty(message, avatar)
-                            } else {
-                                val inProgress = entry.start != null && entry.end != null && currentTime in entry.start..<entry.end
+                    val firstDay = lessonsByDay.keys.firstOrNull()
+                    val title = lessonsByDay.keys.singleOrNull()?.let(::dateLabel) ?: "Prochains cours"
+                    OverviewPanel(title, Section.Schedule.icon, { model.show(Section.Schedule, scheduleDate = firstDay ?: today) }) {
+                        for ((date, lessons) in lessonsByDay) {
+                            if (lessonsByDay.size > 1) PreviewDayLabel(dateLabel(date))
+                            lessons.sortedBy { it.second.start }.forEachIndexed { index, (learner, entry) ->
+                                if (index > 0) PreviewDivider()
+                                val inProgress = date == today && entry.start != null && entry.end != null && currentTime in entry.start..<entry.end
                                 PreviewLine(
                                     label = entry.subject,
                                     date = entry.start?.format(LessonTime).orEmpty(),
@@ -533,10 +547,13 @@ private fun HomeContent(
                                     ).joinToString(" · "),
                                     detailLines = 2,
                                     extra = entry.teacher.takeIf(String::isNotBlank),
-                                    open = { model.show(Section.Schedule, learner) },
-                                    avatar = avatar,
+                                    open = { model.show(Section.Schedule, learner, scheduleDate = entry.date) },
+                                    avatar = previewAvatar(learner, showAvatars, state.avatarColors),
                                 )
                             }
+                        }
+                        topLessons.filter { it.entry == null }.forEach { (learner, _, message) ->
+                            PreviewEmpty(message, previewAvatar(learner, showAvatars, state.avatarColors))
                         }
                     }
                 }
@@ -548,9 +565,7 @@ private fun HomeContent(
                                 tomorrow -> "Pour demain"
                                 else -> date.format(HeaderDate).replaceFirstChar { it.titlecase(Locale.FRANCE) }
                             }
-                            Text(label, Modifier.padding(start = 11.dp, end = 11.dp, top = 10.dp, bottom = 3.dp)
-                                .semantics { heading() }, style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary)
+                            PreviewDayLabel(label)
                             entries.forEachIndexed { index, (learner, assignment) ->
                                 if (index > 0) PreviewDivider()
                                 val resources = when (val count = assignment.resources.size) {
@@ -604,6 +619,12 @@ private fun HomeContent(
 
 private fun previewAvatar(learner: Learner, show: Boolean, colors: Map<String, Int>): (@Composable () -> Unit)? =
     if (show) { { LearnerAvatar(learner, colors[learner.avatarKey] ?: 0, 24.dp) } } else null
+
+@Composable
+private fun PreviewDayLabel(label: String) {
+    Text(label, Modifier.padding(start = 11.dp, end = 11.dp, top = 10.dp, bottom = 3.dp)
+        .semantics { heading() }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+}
 
 @Composable
 internal fun DemoLabel() {
