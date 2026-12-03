@@ -52,6 +52,7 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
     private var connected = false
     private val pending = linkedSetOf<SchoolQuery>()
     private val failures = mutableMapOf<SchoolQuery, String>()
+    private val refreshedWeeks = mutableSetOf<SchoolQuery>()
     private var activeQuery: SchoolQuery? = null
     private var syncJob: Job? = null
     private var syncBatch = 0L
@@ -185,6 +186,7 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
             withContext(Dispatchers.IO) { cache.clear() }
             snapshot = null
             failures.clear()
+            refreshedWeeks.clear()
             mutableState.value = SchoolState()
         }
     }
@@ -193,7 +195,7 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         val current = mutableState.value
         if (current.busy) return
         mutableState.value = current.copy(busy = true, error = null)
-        viewModelScope.launch {
+        viewModelScope.launch(block = {
             try {
                 val account = logIn()
                 if (account.learners.isEmpty()) throw ConnectionIssue("child")
@@ -203,6 +205,7 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
                 val saved = SchoolSnapshot(session, previous?.results.orEmpty().filterKeys { it.childId in childIds })
                 snapshot = saved
                 failures.clear()
+                refreshedWeeks.clear()
                 save(saved, replaceAccount = previous == null)
                 connected = true
                 mutableState.value = sessionState(session)
@@ -214,7 +217,7 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
             } catch (_: Exception) {
                 mutableState.value = current.copy(error = "unavailable")
             }
-        }
+        })
     }
 
     private fun sessionState(session: Session): SchoolState {
@@ -226,7 +229,9 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
 
     private fun changeView(next: SchoolState) {
         mutableState.value = next
-        val missing = visibleQueries(next).filter { findResult(it) == null }
+        val missing = visibleQueries(next).filter {
+            findResult(it) == null || it.section == Section.Schedule && it !in refreshedWeeks
+        }
         if (connected && missing.isNotEmpty()) enqueue(missing) else publish()
     }
 
@@ -267,6 +272,7 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
                 publish(SchoolSync(batch, query.section, learnerName))
                 try {
                     val content = connector.read(query.section, query.childId, query.period, query.week)
+                    if (query.section == Section.Schedule) refreshedWeeks.add(query)
                     val updated = saved.results.toMutableMap().apply {
                         if (content is SchoolContent.Grades && content.selected != null) {
                             // Keep the default and named views of the same term in sync.
@@ -345,7 +351,7 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
             }.sortedBy(AgendaEntry::date))
             Section.Schedule -> SchoolContent.Schedule(current.scheduleDate.schoolWeekStart(), results.flatMap { (child, data) ->
                 (data as SchoolContent.Schedule).lessons.map { if (learners.size == 1) it else it.copy(learner = child) }
-            })
+            }, results.flatMap { (_, data) -> (data as SchoolContent.Schedule).slots }.distinct().sorted())
             Section.Home -> null
         }
         val today = LocalDate.now()

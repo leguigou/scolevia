@@ -218,10 +218,10 @@ private fun SchoolNotifications(
     openUpdates: () -> Unit,
 ) {
     val today = LocalDate.now()
-    val cancellations = state.overview.orEmpty()
+    val changes = state.overview.orEmpty()
         .filter { state.learner == null || it.learner.id == state.learner.id }
         .flatMap { overview ->
-            overview.schedule.orEmpty().filter { it.date == today && it.status == "Annulé" }
+            overview.schedule.orEmpty().filter { it.date == today && (it.cancelled || it.replacement || it.activity) }
                 .map { overview.learner to it }
         }.sortedBy { it.second.start }
 
@@ -232,14 +232,14 @@ private fun SchoolNotifications(
             Column(Modifier.heightIn(max = 350.dp).verticalScroll(rememberScrollState())) {
                 if (state.loadingContent && state.overview == null) {
                     Loading("Chargement des notifications…")
-                } else if (cancellations.isEmpty() && offer == null) {
+                } else if (changes.isEmpty() && offer == null) {
                     Text(if (state.overview == null || state.overview.orEmpty().all { it.schedule == null }) {
                         "Notifications scolaires indisponibles."
                     } else "Aucune notification pour le moment.")
                 }
-                cancellations.forEach { (learner, lesson) ->
+                changes.forEach { (learner, lesson) ->
                     ListItem(
-                        headlineContent = { Text("Cours annulé · ${lesson.subject}") },
+                        headlineContent = { Text("${lesson.notice} · ${lesson.subject}") },
                         supportingContent = lesson.start?.let { time -> { Text(time.format(LessonTime)) } },
                         leadingContent = { LearnerAvatar(learner, state.avatarColors[learner.avatarKey] ?: 0, 30.dp) },
                         modifier = Modifier.clickable(enabled = !state.busy) { openSchedule(learner) },
@@ -377,8 +377,8 @@ private fun HomeContent(
     val todayLessons = overview.flatMap { child ->
         child.schedule.orEmpty().filter { it.date == today }.map { child.learner to it }
     }.sortedBy { it.second.start }
-    val canceled = todayLessons.firstOrNull { it.second.status == "Annulé" }
-    val topLessons = todayLessons.filter { it.second.status != "Annulé" }.take(2)
+    val canceled = todayLessons.firstOrNull { it.second.cancelled }
+    val topLessons = todayLessons.filterNot { it.second.cancelled }.take(2)
     val latestGrades = overview.flatMap { child ->
         child.grades.orEmpty().map { child.learner to it }
     }.sortedByDescending { it.second.received }.take(2)
@@ -413,7 +413,7 @@ private fun HomeContent(
                         ) {
                             Icon(Icons.Outlined.EventBusy, null, Modifier.size(18.dp))
                             Text(
-                                "Cours annulé · ${lesson.subject}",
+                                "${lesson.notice} · ${lesson.subject}",
                                 Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
                             )
                             if (showAvatars) LearnerAvatar(learner, state.avatarColors[learner.avatarKey] ?: 0, 24.dp)
@@ -436,6 +436,7 @@ private fun HomeContent(
                             PreviewLine(
                                 label = entry.subject,
                                 date = entry.start?.format(LessonTime).orEmpty(),
+                                detail = entry.notice.takeIf(String::isNotBlank),
                                 open = { model.show(Section.Schedule, learner) },
                                 avatar = if (showAvatars) { { LearnerAvatar(learner, state.avatarColors[learner.avatarKey] ?: 0, 24.dp) } } else null,
                             )

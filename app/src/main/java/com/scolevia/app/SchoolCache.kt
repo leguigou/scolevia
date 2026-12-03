@@ -93,9 +93,11 @@ private fun encode(content: SchoolContent): JSONObject = when (content) {
                 obj("name" to resource.name, "image" to resource.image).put("id", resource.id).put("url", resource.url)
             })
     })
-    is SchoolContent.Schedule -> obj("start" to content.start.toString(), "items" to encodeList(content.lessons) {
+    is SchoolContent.Schedule -> obj("start" to content.start.toString(),
+        "slots" to JSONArray(content.slots.map(LocalTime::toString)), "items" to encodeList(content.lessons) {
         obj("date" to it.date.toString(), "subject" to it.subject, "room" to it.room,
-            "teacher" to it.teacher, "group" to it.group, "status" to it.status)
+            "teacher" to it.teacher, "group" to it.group, "status" to it.status,
+            "cancelled" to it.cancelled, "replacement" to it.replacement, "activity" to it.activity)
             .put("start", it.start?.toString()).put("end", it.end?.toString())
     })
     is SchoolContent.FamilyGrades -> error("The cache stores grades by learner")
@@ -125,10 +127,14 @@ private fun decode(section: Section, data: JSONObject): SchoolContent {
                 })
         })
         Section.Schedule -> SchoolContent.Schedule(data.localDate("start"), items.map {
+            val status = it.optString("status")
             ScheduledLesson(it.localDate("date"), it.optString("subject"),
                 it.optional("start")?.let(LocalTime::parse), it.optional("end")?.let(LocalTime::parse),
-                it.optString("room"), it.optString("teacher"), it.optString("group"), it.optString("status"))
-        })
+                it.optString("room"), it.optString("teacher"), it.optString("group"),
+                if (!it.has("cancelled") && status == "Annulé") "Statut à actualiser" else status,
+                cancelled = it.optBoolean("cancelled"), replacement = it.optBoolean("replacement"),
+                activity = it.optBoolean("activity"))
+        }, data.array("slots").let { slots -> (0 until slots.length()).map { LocalTime.parse(slots.getString(it)) } })
         Section.Home -> throw JSONException("Unexpected cached section")
     }
 }

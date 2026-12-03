@@ -62,7 +62,12 @@ data class ScheduledLesson(
     val group: String,
     val status: String,
     val learner: Learner? = null,
-)
+    val cancelled: Boolean = false,
+    val replacement: Boolean = false,
+    val activity: Boolean = false,
+) {
+    val notice: String get() = status.ifBlank { if (cancelled) "Annulé" else "" }
+}
 
 internal fun LocalDate.schoolWeekStart(): LocalDate = with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
 
@@ -81,7 +86,9 @@ sealed interface SchoolContent {
     ) : SchoolContent
     data class FamilyGrades(val children: List<Pair<Learner, Grades>>) : SchoolContent
     data class Agenda(val items: List<AgendaEntry>) : SchoolContent
-    data class Schedule(val start: LocalDate, val lessons: List<ScheduledLesson>) : SchoolContent
+    data class Schedule(
+        val start: LocalDate, val lessons: List<ScheduledLesson>, val slots: List<LocalTime> = emptyList(),
+    ) : SchoolContent
 }
 
 class ConnectionIssue(val code: String) : Exception()

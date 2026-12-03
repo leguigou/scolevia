@@ -43,7 +43,6 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.ceil
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -125,7 +124,8 @@ internal fun ScheduleScreen(
             } else listOf(date)
             val lessons = schedule.lessons.filter { it.date in dates }
             key(state.learner?.id, if (week) monday else date, week) {
-                ScheduleGrid(dates, date, today, lessons, zoom, anchor, state.avatarColors, page, { point, factor ->
+            ScheduleGrid(dates, date, today, lessons, schedule.slots,
+                schedule.lessons.mapNotNull(ScheduledLesson::start), zoom, anchor, state.avatarColors, page, { point, factor ->
                     val next = (zoom * factor).coerceIn(1f, MaxZoom)
                     if (zoom != next) { anchor = point; zoom = next }
                 }, onDay = { day -> model.selectScheduleDate(day); week = false }, onLesson = { selected = it })
@@ -143,7 +143,8 @@ internal fun ScheduleScreen(
                     if (lesson.room.isNotBlank()) Text("Salle · ${lesson.room}")
                     if (lesson.teacher.isNotBlank()) Text("Enseignant · ${lesson.teacher}")
                     if (lesson.group.isNotBlank()) Text("Groupe · ${lesson.group}")
-                    if (lesson.status.isNotBlank()) Text(lesson.status, color = colors.error.takeIf { lesson.status == "Annulé" } ?: colors.onSurface)
+                    if (lesson.notice.isNotBlank()) Text(lesson.notice,
+                        color = if (lesson.cancelled) colors.error else colors.primary)
                 }
             },
             confirmButton = { TextButton(onClick = { selected = null }) { Text("Fermer") } },
@@ -157,6 +158,8 @@ private fun ScheduleGrid(
     date: LocalDate,
     today: LocalDate,
     lessons: List<ScheduledLesson>,
+    schoolSlots: List<LocalTime>,
+    weekStarts: List<LocalTime>,
     zoom: Float,
     anchor: Offset?,
     avatarColors: Map<String, Int>,
@@ -171,11 +174,23 @@ private fun ScheduleGrid(
     val timed = remember(lessons) { lessons.filter { it.start != null && it.end != null && it.end > it.start } }
     val untimed = remember(lessons) { lessons - timed.toSet() }
     val columns = remember(dates, timed) { dates.map { day -> layoutLessons(timed.filter { it.date == day }) } }
-    val firstHour = timed.minOfOrNull { it.start!!.hour }?.coerceAtMost(8) ?: 8
-    val endHour = timed.maxOfOrNull { ceil(it.end!!.minuteOfDay.toDouble() / MinutesPerHour).toInt() }
-        ?.coerceAtLeast(18) ?: 18
+    val schoolMinutes = schoolSlots.ifEmpty { weekStarts }.map { it.minuteOfDay }
+        .ifEmpty { ((8 * MinutesPerHour)..(18 * MinutesPerHour) step MinutesPerHour).toList() }
+    val firstLesson = timed.minOfOrNull { it.start!!.minuteOfDay }
+    val lastLesson = timed.maxOfOrNull { it.end!!.minuteOfDay }
+    val firstMinute = listOfNotNull(schoolMinutes.minOrNull(), firstLesson).minOrNull() ?: 8 * MinutesPerHour
+    val lastMinute = listOfNotNull(schoolMinutes.maxOrNull(), lastLesson, firstMinute + 60)
+        .max().coerceAtMost(23 * MinutesPerHour + 59)
+    val ticks = (schoolMinutes + firstMinute + lastMinute).distinct().sorted()
     val hourHeight = 62.dp * zoom
-    val gridHeight = hourHeight * (endHour - firstHour) + 22.dp
+    fun minuteOffset(minute: Int) = hourHeight * ((minute - firstMinute) / MinutesPerHour.toFloat())
+    val labelHeight = with(LocalDensity.current) { MaterialTheme.typography.labelSmall.lineHeight.toDp() }
+    val labels = buildList {
+        for (tick in ticks) {
+            if (isEmpty() || minuteOffset(tick) - minuteOffset(last()) >= labelHeight + 3.dp) add(tick)
+        }
+    }
+    val gridHeight = minuteOffset(lastMinute) + labelHeight + 4.dp
     val gutter = 46.dp
     val dayHeader = 48.dp
     var lastZoom by remember { mutableFloatStateOf(zoom) }
@@ -239,9 +254,10 @@ private fun ScheduleGrid(
                 }
                 Row {
                     Box(Modifier.width(gutter).height(gridHeight)) {
-                        for (hour in firstHour..endHour) {
-                            Text("${hour.toString().padStart(2, '0')}:00", modifier = Modifier.align(Alignment.TopEnd)
-                                .offset(y = hourHeight * (hour - firstHour) + 1.dp).padding(end = 5.dp),
+                        for (minute in labels) {
+                            val label = LocalTime.of(minute / MinutesPerHour, minute % MinutesPerHour).format(ClockLabel)
+                            Text(label, modifier = Modifier.align(Alignment.TopEnd)
+                                .offset(y = minuteOffset(minute) + 1.dp).padding(end = 5.dp),
                                 color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                         }
                     }
@@ -253,16 +269,15 @@ private fun ScheduleGrid(
                             Box(Modifier.width(dayWidth).height(gridHeight).background(dayColor)) {
                                 Canvas(Modifier.matchParentSize()) {
                                     drawLine(colors.outlineVariant, Offset.Zero, Offset(0f, size.height))
-                                    for (hour in 0..(endHour - firstHour) * 2) {
-                                        val y = hourHeight.toPx() * hour / 2
-                                        val line = if (hour % 2 == 0) colors.outlineVariant else colors.outlineVariant.copy(alpha = 0.48f)
-                                        drawLine(line, Offset(0f, y), Offset(size.width, y))
+                                    for (minute in ticks) {
+                                        val y = minuteOffset(minute).toPx()
+                                        drawLine(colors.outlineVariant, Offset(0f, y), Offset(size.width, y))
                                     }
                                 }
                                 columns[index].forEach { slot ->
                                     val lane = dayWidth / slot.lanes
-                                    val top = hourHeight * ((slot.lesson.start!!.minuteOfDay - firstHour * MinutesPerHour) / 60f)
-                                    val span = hourHeight * ((slot.lesson.end!!.minuteOfDay - slot.lesson.start.minuteOfDay) / 60f)
+                                    val top = minuteOffset(slot.lesson.start!!.minuteOfDay)
+                                    val span = minuteOffset(slot.lesson.end!!.minuteOfDay) - top
                                     LessonTile(slot.lesson,
                                         Modifier.offset(x = lane * slot.lane, y = top).width(lane).height(span)
                                             .padding(horizontal = 1.dp, vertical = 1.dp),
@@ -318,13 +333,12 @@ private fun Modifier.calendarGestures(
                 } else {
                     val pointer = event.changes.firstOrNull { it.id == down.id } ?: break
                     delta = pointer.position - down.position
-                    if (!paging && !passedThrough) {
-                        if (abs(delta.x) > slop && abs(delta.x) > abs(delta.y) * 1.25f) {
-                            paging = allowPage(delta.x)
-                            passedThrough = !paging
-                        } else if (abs(delta.y) > slop && abs(delta.y) >= abs(delta.x)) {
-                            passedThrough = true
-                        }
+                    val deciding = !paging && !passedThrough
+                    if (deciding && abs(delta.x) > slop && abs(delta.x) > abs(delta.y) * 1.25f) {
+                        paging = allowPage(delta.x)
+                        passedThrough = !paging
+                    } else if (deciding && abs(delta.y) > slop && abs(delta.y) >= abs(delta.x)) {
+                        passedThrough = true
                     }
                     if (paging) pointer.consume()
                 }
@@ -345,14 +359,24 @@ private fun LessonTile(
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val canceled = lesson.status == "Annulé"
+    val canceled = lesson.cancelled
     val tint = SubjectColors[Math.floorMod(lesson.subject.lowercase(Locale.ROOT).hashCode(), SubjectColors.size)]
-    val background = if (canceled) colors.errorContainer else lerp(colors.surfaceContainerHigh, tint, 0.22f)
+    val background = when {
+        canceled -> colors.errorContainer
+        lesson.replacement || lesson.activity -> colors.secondaryContainer
+        else -> lerp(colors.surfaceContainerHigh, tint, 0.22f)
+    }
     val foreground = if (canceled) colors.onErrorContainer else colors.onSurface
     val label = if (compact && lesson.subject == lesson.subject.uppercase(Locale.FRANCE)) {
         lesson.subject.lowercase(Locale.FRANCE).replaceFirstChar { it.titlecase(Locale.FRANCE) }
     } else lesson.subject
-    val tileDescription = listOf(lesson.learner?.name.orEmpty(), lesson.subject, lesson.hours, lesson.status, lesson.room)
+    val notice = lesson.notice
+    val tileNotice = when {
+        compact && lesson.replacement -> "Remplac."
+        compact && lesson.activity && !canceled -> "Activité"
+        else -> notice
+    }
+    val tileDescription = listOf(lesson.learner?.name.orEmpty(), lesson.subject, lesson.hours, notice, lesson.room)
         .filter(String::isNotBlank).joinToString(", ")
     val titleStyle = if (compact) MaterialTheme.typography.labelSmall.copy(
         lineBreak = LineBreak.Paragraph, hyphens = Hyphens.Auto, localeList = LocaleList("fr-FR"),
@@ -360,15 +384,21 @@ private fun LessonTile(
     Surface(onClick = onClick, color = background, contentColor = foreground, shape = RoundedCornerShape(5.dp),
         modifier = modifier.semantics { contentDescription = tileDescription }) {
         Column(Modifier.fillMaxSize().clip(RoundedCornerShape(5.dp)).padding(horizontal = 4.dp, vertical = 2.dp)) {
-            if (showTime) Text(lesson.hours, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (notice.isNotBlank()) {
+                Text(tileNotice, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold,
+                    color = if (canceled) foreground else colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            } else if (showTime) {
+                Text(lesson.hours, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
                 lesson.learner?.let { LearnerAvatar(it, avatarColors[it.avatarKey] ?: 0, if (compact) 15.dp else 20.dp, describe = false) }
                 Text(label, style = titleStyle, fontWeight = FontWeight.Bold,
-                    maxLines = if (canceled || showRoom && lesson.room.isNotBlank()) 1 else if (showTime) 2 else 3,
+                    maxLines = if (notice.isNotBlank() || showRoom && lesson.room.isNotBlank()) 1 else if (showTime) 2 else 3,
                     overflow = TextOverflow.Ellipsis)
             }
-            if (canceled || showRoom && lesson.room.isNotBlank()) {
-                Text(if (canceled) "Annulé" else lesson.room, style = MaterialTheme.typography.labelSmall,
+            val detail = if (notice.isNotBlank() && showTime) lesson.hours else if (showRoom) lesson.room else ""
+            if (detail.isNotBlank()) {
+                Text(detail, style = MaterialTheme.typography.labelSmall,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
