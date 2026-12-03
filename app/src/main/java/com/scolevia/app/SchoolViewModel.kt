@@ -50,6 +50,7 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
     val state = mutableState.asStateFlow()
     private var snapshot: SchoolSnapshot? = null
     private var connected = false
+    private var avatarFilter: Learner? = null
     private val pending = linkedSetOf<SchoolQuery>()
     private val failures = mutableMapOf<SchoolQuery, String>()
     private val refreshedWeeks = mutableSetOf<SchoolQuery>()
@@ -85,7 +86,8 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         val current = mutableState.value
         if (current.busy || current.session == null) return
         val date = scheduleDate ?: if (current.section == Section.Schedule) current.scheduleDate else LocalDate.now()
-        changeView(current.copy(learner = learner ?: current.learner, section = section, period = period, scheduleDate = date))
+        val filter = if (section == Section.Home) avatarFilter else learner ?: current.learner
+        changeView(current.copy(learner = filter, section = section, period = period, scheduleDate = date))
     }
 
     fun selectScheduleDate(date: LocalDate) {
@@ -98,6 +100,7 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         val current = mutableState.value
         if (current.busy || (current.session?.learners?.size ?: 0) <= 1) return
         val target = learner.takeUnless { current.learner?.id == it.id }
+        avatarFilter = target
         changeView(current.copy(learner = target))
     }
 
@@ -117,9 +120,10 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         }
         lastRefreshAt = SystemClock.elapsedRealtime()
         val today = LocalDate.now().schoolWeekStart()
-        val all = current.session.learners.flatMap { child ->
-            listOf(SchoolQuery(Section.Homework, child.id), SchoolQuery(Section.Grades, child.id),
-                SchoolQuery(Section.Schedule, child.id, week = today))
+        val all = listOf(Section.Schedule, Section.Grades, Section.Homework).flatMap { section ->
+            current.session.learners.map { child ->
+                SchoolQuery(section, child.id, week = today.takeIf { section == Section.Schedule })
+            }
         }
         enqueue(visibleQueries(current) + all)
     }
@@ -224,7 +228,8 @@ class SchoolViewModel(private val application: Application) : AndroidViewModel(a
         val colors = session.learners.mapIndexed { index, learner ->
             learner.avatarKey to avatarSettings.getInt(learner.avatarKey, index)
         }.toMap()
-        return SchoolState(session, session.learners.singleOrNull(), avatarColors = colors, offline = !connected)
+        avatarFilter = session.learners.singleOrNull()
+        return SchoolState(session, avatarFilter, avatarColors = colors, offline = !connected)
     }
 
     private fun changeView(next: SchoolState) {
