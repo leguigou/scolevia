@@ -224,23 +224,72 @@ internal class PronoteConnector : SchoolConnector {
         val items = response.array("ListeTravauxAFaire").objects().mapNotNull { item ->
             val day = date(item.value("PourLe"))?.takeIf { it in start..end } ?: return@mapNotNull null
             val resources = homeworkResources(session, item).toMutableList()
-            val description = Html.fromHtml(item.value("descriptif"), Html.FROM_HTML_MODE_COMPACT, { source ->
-                session.homeworkLink(source)?.let { url ->
-                    resources.add(HomeworkResource("Image de la consigne", url = url.toString(), image = session.isSchoolUrl(url)))
-                }
-                null
-            }, null)
-            description.getSpans(0, description.length, URLSpan::class.java).forEach { span ->
-                session.homeworkLink(span.url)?.let { url ->
-                    val label = description.subSequence(description.getSpanStart(span), description.getSpanEnd(span)).toString().trim()
-                    resources.add(HomeworkResource(label.ifBlank { url.host }, url = url.toString()))
-                }
-            }
+            val description = homeworkDescription(session, item, resources)
             AgendaEntry(day, item.wrapped("Matiere").optString("L"),
-                description.toString().replace("\uFFFC", "").trim(), item.optString("N"), item.optBoolean("TAFFait"),
-                resources = resources.distinctBy { it.id ?: it.url })
+                description, item.optString("N"), item.optBoolean("TAFFait"),
+                resources = resources.distinctBy { it.id ?: it.url },
+                assigned = date(item.value("DonneLe")) ?: day)
         }.sortedBy(AgendaEntry::date)
-        return SchoolContent.Agenda(items)
+        val teaching = try {
+            session.call("PageCahierDeTexte", payload, 89, child)
+        } catch (issue: ConnectionIssue) {
+            if (issue.code != "unavailable") throw issue
+            null
+        } catch (_: IOException) {
+            null
+        }
+        return SchoolContent.Agenda(items, teaching?.let { journal(session, it) }, teaching?.let { courseResources(session, it) })
+    }
+
+    private fun homeworkDescription(session: PronoteSession, item: JSONObject, resources: MutableList<HomeworkResource>): String {
+        val description = Html.fromHtml(item.value("descriptif"), Html.FROM_HTML_MODE_COMPACT, { source ->
+            session.homeworkLink(source)?.let { url ->
+                resources.add(HomeworkResource("Image de la consigne", url = url.toString(), image = session.isSchoolUrl(url)))
+            }
+            null
+        }, null)
+        description.getSpans(0, description.length, URLSpan::class.java).forEach { span ->
+            session.homeworkLink(span.url)?.let { url ->
+                val label = description.subSequence(description.getSpanStart(span), description.getSpanEnd(span)).toString().trim()
+                resources.add(HomeworkResource(label.ifBlank { url.host }, url = url.toString()))
+            }
+        }
+        return description.toString().replace("\uFFFC", "").trim()
+    }
+
+    private fun journal(session: PronoteSession, response: JSONObject): List<JournalEntry> =
+        response.array("ListeCahierDeTextes").objects().flatMap { item ->
+            val stamp = item.value("Date")
+            val day = date(stamp) ?: return@flatMap emptyList()
+            val subject = item.wrapped("Matiere").optString("L")
+            val teachers = item.array("listeProfesseurs").objects().map { it.optString("L") }
+                .filter(String::isNotBlank).distinct().joinToString(", ")
+            item.array("listeContenus").objects().map { content ->
+                val resources = homeworkResources(session, content).toMutableList()
+                val detail = homeworkDescription(session, content, resources)
+                JournalEntry(day, subject, teachers, content.optString("L"), detail,
+                    resources.distinctBy { it.id ?: it.url }, time = time(stamp))
+            }
+        }
+
+    private fun courseResources(session: PronoteSession, response: JSONObject): List<CourseResource> {
+        val catalog = response.wrapped("ListeRessourcesPedagogiques")
+        val subjects = catalog.array("listeMatieres").objects().associate { it.optString("N") to it.optString("L") }
+        return catalog.array("listeRessources").objects().mapNotNull { item ->
+            val file = item.wrapped("ressource")
+            val name = file.optString("L").trim()
+            val url = file.value("url").ifBlank { (file.opt("url") as? String).orEmpty() }
+                .ifBlank { item.value("url") }.ifBlank { (item.opt("url") as? String).orEmpty() }
+            val resource = when {
+                url.isNotBlank() -> session.homeworkLink(url)?.let { HomeworkResource(name.ifBlank { it.host }, url = it.toString()) }
+                file.optInt("G") == 48 && file.optString("N").isNotBlank() ->
+                    HomeworkResource(name.ifBlank { "Document" }, id = file.getString("N"))
+                else -> null
+            } ?: return@mapNotNull null
+            val subject = item.wrapped("matiere")
+            CourseResource(subject.optString("L").ifBlank { subjects[subject.optString("N")].orEmpty() },
+                date(item.value("date")), resource)
+        }
     }
 
     private fun homeworkResources(session: PronoteSession, item: JSONObject): List<HomeworkResource> =
@@ -284,12 +333,17 @@ internal class PronoteConnector : SchoolConnector {
             val activity = item.optBoolean("estSortiePedagogique")
             val replacement = status.substringBefore(' ').equals("Remplacement", ignoreCase = true) &&
                 !status.contains("annul", ignoreCase = true)
-            val subject = contents.firstOrNull { it.optInt("G") == 16 }?.optString("L").orEmpty()
+            val subject = item.optString("motif").takeIf { activity && it.isNotBlank() }
+                ?: contents.firstOrNull { it.optInt("G") == 16 }?.optString("L").orEmpty()
                 .ifBlank { if (activity) "Sortie pédagogique" else status.ifBlank { "Cours" } }
             val place = item.optInt("place", -1)
             val duration = item.optInt("duree")
             val position = if (place >= 0 && duration > 0 && hours.size > 1) place % (hours.size - 1) + duration - 1 else -1
-            val finish = time(item.value("DateDuCoursFin"))
+            val activityStart = if (activity) item.optString("strDateDebut") else ""
+            val activityEnd = if (activity) item.optString("strDateFin") else ""
+            val timeRange = TimeParts.findAll(activityStart).map { it.value }.toList()
+            val finish = time(activityEnd) ?: timeRange.takeIf { it.size > 1 }?.lastOrNull()?.let(::time)
+                ?: time(item.value("DateDuCoursFin"))
                 ?: hours.firstOrNull { position >= 0 && it.optInt("G", -1) == position }?.let { time(it.optString("L")) }
             val cancelled = item.optBoolean("estAnnule")
             val notice = when {
@@ -297,8 +351,14 @@ internal class PronoteConnector : SchoolConnector {
                 activity && status.isBlank() -> "Activité pédagogique"
                 else -> status
             }
-            ScheduledLesson(day, subject, time(start), finish, labels(17), labels(3), labels(2), notice,
-                cancelled = cancelled, replacement = replacement && !cancelled, activity = activity)
+            val adults = item.array("accompagnateurs").let { list ->
+                (0 until list.length()).mapNotNull { (list.opt(it) as? String)?.takeIf(String::isNotBlank) }
+            }
+            ScheduledLesson(day, subject, time(activityStart) ?: time(start), finish, labels(17),
+                adults.distinct().joinToString(", ").ifBlank { labels(3) },
+                item.optString("strRess").takeIf { activity && it.isNotBlank() } ?: labels(2), notice,
+                cancelled = cancelled, replacement = replacement && !cancelled, activity = activity,
+                audienceLabel = if (activity) item.optString("strGenreRess") else "")
         }.sortedWith(compareBy(ScheduledLesson::date, ScheduledLesson::start, ScheduledLesson::subject))
         // The feed may carry the original cancelled lesson alongside the published change.
         val changes = items.filter { !it.cancelled && (it.replacement || it.activity) }

@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -43,9 +44,36 @@ private enum class HomeworkFilter(val label: String, val empty: String) {
     Done("Terminés", "Aucun devoir terminé."),
 }
 
+private enum class HomeworkTab(val label: String) {
+    Assignments("Devoirs"), Journal("Cahier de textes"), Resources("Ressources"),
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun HomeworkScreen(state: SchoolState, model: SchoolViewModel, modifier: Modifier) {
+    var tab by rememberSaveable { mutableStateOf(HomeworkTab.Assignments) }
+    val tabs = rememberSaveableStateHolder()
+    Column(modifier) {
+        PrimaryTabRow(selectedTabIndex = tab.ordinal) {
+            HomeworkTab.entries.forEach { option ->
+                Tab(selected = tab == option, onClick = { tab = option }, text = { Text(option.label) },
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        val body = Modifier.weight(1f).fillMaxWidth()
+        tabs.SaveableStateProvider(tab.name) {
+            when (tab) {
+                HomeworkTab.Assignments -> AssignmentList(state, model, body)
+                HomeworkTab.Journal -> HomeworkLibrary(state, model, resources = false, modifier = body)
+                HomeworkTab.Resources -> HomeworkLibrary(state, model, resources = true, modifier = body)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AssignmentList(state: SchoolState, model: SchoolViewModel, modifier: Modifier) {
     var filter by rememberSaveable { mutableStateOf(HomeworkFilter.All) }
     var past by rememberSaveable { mutableStateOf(false) }
     var collapsed by rememberSaveable { mutableStateOf(arrayListOf<String>()) }

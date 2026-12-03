@@ -89,15 +89,20 @@ private fun encode(content: SchoolContent): JSONObject = when (content) {
     ).put("selected", content.selected)
     is SchoolContent.Agenda -> obj("items" to encodeList(content.items) {
         obj("date" to it.date.toString(), "subject" to it.subject, "detail" to it.detail, "id" to it.id, "done" to it.done,
-            "resources" to encodeList(it.resources) { resource ->
-                obj("name" to resource.name, "image" to resource.image).put("id", resource.id).put("url", resource.url)
-            })
-    })
+            "assigned" to it.assigned.toString(), "resources" to encodeList(it.resources, HomeworkResource::encode))
+    }).put("journal", content.journal?.let { journal -> encodeList(journal) {
+        obj("date" to it.date.toString(), "subject" to it.subject, "teacher" to it.teacher,
+            "title" to it.title, "detail" to it.detail, "resources" to encodeList(it.resources, HomeworkResource::encode))
+            .put("time", it.time?.toString())
+    } }).put("courseResources", content.resources?.let { resources -> encodeList(resources) {
+        obj("subject" to it.subject, "file" to it.file.encode()).put("date", it.date?.toString())
+    } })
     is SchoolContent.Schedule -> obj("start" to content.start.toString(),
         "slots" to JSONArray(content.slots.map(LocalTime::toString)), "items" to encodeList(content.lessons) {
         obj("date" to it.date.toString(), "subject" to it.subject, "room" to it.room,
             "teacher" to it.teacher, "group" to it.group, "status" to it.status,
-            "cancelled" to it.cancelled, "replacement" to it.replacement, "activity" to it.activity)
+            "cancelled" to it.cancelled, "replacement" to it.replacement, "activity" to it.activity,
+            "audienceLabel" to it.audienceLabel)
             .put("start", it.start?.toString()).put("end", it.end?.toString())
     })
     is SchoolContent.FamilyGrades -> error("The cache stores grades by learner")
@@ -121,10 +126,14 @@ private fun decode(section: Section, data: JSONObject): SchoolContent {
         )
         Section.Homework -> SchoolContent.Agenda(items.map {
             AgendaEntry(it.localDate("date"), it.optString("subject"), it.optString("detail"), it.optString("id"),
-                it.optBoolean("done"), resources = it.array("resources").objects().map { resource ->
-                    HomeworkResource(resource.getString("name"), resource.optional("id"), resource.optional("url"),
-                        resource.optBoolean("image"))
-                })
+                it.optBoolean("done"), resources = it.array("resources").objects().map(JSONObject::resource),
+                assigned = it.optional("assigned")?.let(LocalDate::parse) ?: it.localDate("date"))
+        }, data.optJSONArray("journal")?.objects()?.map {
+            JournalEntry(it.localDate("date"), it.optString("subject"), it.optString("teacher"),
+                it.optString("title"), it.optString("detail"), it.array("resources").objects().map(JSONObject::resource),
+                time = it.optional("time")?.let(LocalTime::parse))
+        }, data.optJSONArray("courseResources")?.objects()?.map {
+            CourseResource(it.optString("subject"), it.optional("date")?.let(LocalDate::parse), it.getJSONObject("file").resource())
         })
         Section.Schedule -> SchoolContent.Schedule(data.localDate("start"), items.map {
             val status = it.optString("status")
@@ -133,13 +142,15 @@ private fun decode(section: Section, data: JSONObject): SchoolContent {
                 it.optString("room"), it.optString("teacher"), it.optString("group"),
                 if (!it.has("cancelled") && status == "Annulé") "Statut à actualiser" else status,
                 cancelled = it.optBoolean("cancelled"), replacement = it.optBoolean("replacement"),
-                activity = it.optBoolean("activity"))
+                activity = it.optBoolean("activity"), audienceLabel = it.optString("audienceLabel"))
         }, data.array("slots").let { slots -> (0 until slots.length()).map { LocalTime.parse(slots.getString(it)) } })
         Section.Home -> throw JSONException("Unexpected cached section")
     }
 }
 
 private fun GradeAverage.encode() = obj("student" to student, "group" to group, "outOf" to outOf)
+private fun HomeworkResource.encode() = obj("name" to name, "image" to image).put("id", id).put("url", url)
+private fun JSONObject.resource() = HomeworkResource(getString("name"), optional("id"), optional("url"), optBoolean("image"))
 private fun JSONObject.average() = GradeAverage(optString("student"), optString("group"), optString("outOf"))
 private fun JSONObject.localDate(key: String) = LocalDate.parse(getString(key))
 private fun JSONObject.optional(key: String): String? = if (isNull(key)) null else getString(key)
