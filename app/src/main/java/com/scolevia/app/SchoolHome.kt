@@ -43,8 +43,14 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -52,6 +58,45 @@ private val HeaderDate = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRANC
 private val DueDate = DateTimeFormatter.ofPattern("d MMM", Locale.FRANCE)
 private val LessonTime = DateTimeFormatter.ofPattern("HH:mm", Locale.FRANCE)
 private val MenuSections = listOf(Section.Home, Section.Schedule, Section.Homework, Section.Grades)
+
+private data class LearnerPreview<T>(val learner: Learner, val entry: T? = null, val message: String = "")
+
+private fun <T> List<LearnerOverview>.homePreviews(
+    syncing: Boolean, unavailable: String, empty: String, entries: (LearnerOverview) -> List<T>?,
+): List<LearnerPreview<T>> {
+    val limit = if (size > 1) 1 else 2
+    return flatMap { child ->
+        val list = entries(child)
+        when {
+            list == null -> listOf(LearnerPreview(child.learner,
+                message = if (syncing) "Récupération en cours…" else unavailable))
+            list.isEmpty() -> listOf(LearnerPreview(child.learner, message = empty))
+            else -> list.take(limit).map { LearnerPreview(child.learner, entry = it) }
+        }
+    }
+}
+
+internal fun ScheduledLesson.isUpcomingAt(now: LocalDateTime): Boolean {
+    val startTime = start ?: return false
+    if (date != now.toLocalDate()) return false
+    val endTime = end?.takeIf { it > startTime }?.let(date::atTime) ?: date.atTime(startTime).plusMinutes(30)
+    return now < endTime
+}
+
+@Composable
+private fun currentSchoolTime(): LocalDateTime {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var now by remember { mutableStateOf(LocalDateTime.now()) }
+    LaunchedEffect(lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                now = LocalDateTime.now()
+                delay(60_000L - Math.floorMod(System.currentTimeMillis(), 60_000L))
+            }
+        }
+    }
+    return now
+}
 
 private val Section.icon: ImageVector
     get() = when (this) {
@@ -372,19 +417,29 @@ private fun HomeContent(
     val session = state.session ?: return
     val selected = state.learner
     val showAvatars = session.learners.size > 1 && selected == null
-    val overview = state.overview.orEmpty().filter { selected == null || it.learner.id == selected.id }
-    val today = LocalDate.now()
-    val todayLessons = overview.flatMap { child ->
-        child.schedule.orEmpty().filter { it.date == today }.map { child.learner to it }
+    val overview = (selected?.let(::listOf) ?: session.learners).map { learner ->
+        state.overview.orEmpty().firstOrNull { it.learner.id == learner.id }
+            ?: LearnerOverview(learner, grades = null, homework = null, schedule = null)
+    }
+    val now = currentSchoolTime()
+    val today = now.toLocalDate()
+    val currentTime = now.toLocalTime()
+    val syncing = state.sync != null
+    val upcoming = overview.associate { child ->
+        child.learner.id to child.schedule?.filter { it.isUpcomingAt(now) }?.sortedBy(ScheduledLesson::start)
+    }
+    val cancellations = overview.mapNotNull { child ->
+        upcoming[child.learner.id]?.firstOrNull(ScheduledLesson::cancelled)?.let { child.learner to it }
     }.sortedBy { it.second.start }
-    val canceled = todayLessons.firstOrNull { it.second.cancelled }
-    val topLessons = todayLessons.filterNot { it.second.cancelled }.take(2)
-    val latestGrades = overview.flatMap { child ->
-        child.grades.orEmpty().map { child.learner to it }
-    }.sortedByDescending { it.second.received }.take(2)
-    val homework = overview.flatMap { child ->
-        child.homework.orEmpty().filterNot(AgendaEntry::done).map { child.learner to it }
-    }.sortedBy { it.second.date }.take(2)
+    val topLessons = overview.homePreviews(syncing, "Emploi du temps indisponible.", "Aucun cours à venir aujourd’hui.") {
+        upcoming[it.learner.id]?.filterNot(ScheduledLesson::cancelled)
+    }.sortedBy { it.entry?.start ?: LocalTime.MAX }
+    val latestGrades = overview.homePreviews(syncing, "Notes indisponibles.", "Aucune note publiée pour cette période.") {
+        it.grades?.sortedByDescending(Grade::received)
+    }
+    val homework = overview.homePreviews(syncing, "Cahier de textes indisponible.", "Aucun devoir à venir.") {
+        it.homework?.filter { entry -> !entry.done && entry.date >= today }?.sortedBy(AgendaEntry::date)
+    }
 
     LazyColumn(
         modifier,
@@ -399,8 +454,7 @@ private fun HomeContent(
             state.offline && state.overview == null -> item { EmptyList("Aucune donnée récente enregistrée.") }
             state.error != null && state.overview == null -> Unit
             else -> {
-                if (canceled != null) item {
-                    val (learner, lesson) = canceled
+                for ((learner, lesson) in cancellations) item {
                     val colors = MaterialTheme.colorScheme
                     Surface(
                         onClick = { model.show(Section.Schedule, learner) }, color = colors.errorContainer,
@@ -413,7 +467,7 @@ private fun HomeContent(
                         ) {
                             Icon(Icons.Outlined.EventBusy, null, Modifier.size(18.dp))
                             Text(
-                                "${lesson.notice} · ${lesson.subject}",
+                                listOfNotNull(lesson.start?.format(LessonTime), lesson.notice, lesson.subject).joinToString(" · "),
                                 Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
                             )
                             if (showAvatars) LearnerAvatar(learner, state.avatarColors[learner.avatarKey] ?: 0, 24.dp)
@@ -423,37 +477,42 @@ private fun HomeContent(
                 }
                 item {
                     OverviewPanel("Aujourd’hui", Section.Schedule.icon, { model.show(Section.Schedule) }) {
-                        if (topLessons.isEmpty()) {
-                            val message = when {
-                                overview.all { it.schedule == null } -> "Emploi du temps indisponible."
-                                canceled != null -> "Aucun autre cours aujourd’hui."
-                                else -> "Aucun cours aujourd’hui."
-                            }
-                            PreviewEmpty(message)
-                        }
-                        topLessons.forEachIndexed { index, (learner, entry) ->
+                        topLessons.forEachIndexed { index, (learner, entry, message) ->
                             if (index > 0) PreviewDivider()
-                            PreviewLine(
-                                label = entry.subject,
-                                date = entry.start?.format(LessonTime).orEmpty(),
-                                detail = entry.notice.takeIf(String::isNotBlank),
-                                open = { model.show(Section.Schedule, learner) },
-                                avatar = if (showAvatars) { { LearnerAvatar(learner, state.avatarColors[learner.avatarKey] ?: 0, 24.dp) } } else null,
-                            )
+                            val avatar = previewAvatar(learner, showAvatars, state.avatarColors)
+                            if (entry == null) {
+                                PreviewEmpty(message, avatar)
+                            } else {
+                                val inProgress = entry.start != null && entry.end != null && currentTime in entry.start..<entry.end
+                                PreviewLine(
+                                    label = entry.subject,
+                                    date = entry.start?.format(LessonTime).orEmpty(),
+                                    detail = listOfNotNull(
+                                        "En cours".takeIf { inProgress },
+                                        entry.room.takeIf(String::isNotBlank)?.let { "Salle $it" },
+                                        entry.notice.takeIf(String::isNotBlank),
+                                    ).joinToString(" · "),
+                                    open = { model.show(Section.Schedule, learner) },
+                                    avatar = avatar,
+                                )
+                            }
                         }
                     }
                 }
                 item {
                     OverviewPanel("Dernières notes", Section.Grades.icon, { model.show(Section.Grades) }) {
-                        if (latestGrades.isEmpty()) {
-                            PreviewEmpty(if (overview.all { it.grades == null }) "Notes indisponibles." else "Aucune note publiée pour cette période.")
-                        } else {
+                        for (row in latestGrades.chunked(2)) {
                             Row(Modifier.fillMaxWidth().padding(7.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                                for ((learner, grade) in latestGrades) {
-                                    GradePreview(grade, Modifier.weight(1f),
-                                        avatar = if (showAvatars) { { LearnerAvatar(learner, state.avatarColors[learner.avatarKey] ?: 0, 22.dp) } } else null,
-                                        open = { model.show(Section.Grades, learner) },
-                                    )
+                                for ((learner, grade, message) in row) {
+                                    val avatar = previewAvatar(learner, showAvatars, state.avatarColors)
+                                    if (grade == null) {
+                                        Box(Modifier.weight(1f).heightIn(min = 70.dp), contentAlignment = Alignment.Center) {
+                                            PreviewEmpty(message, avatar)
+                                        }
+                                    } else {
+                                        GradePreview(grade, Modifier.weight(1f), avatar = avatar,
+                                            open = { model.show(Section.Grades, learner) })
+                                    }
                                 }
                             }
                         }
@@ -461,18 +520,20 @@ private fun HomeContent(
                 }
                 item {
                     OverviewPanel("Devoirs à venir", Icons.AutoMirrored.Outlined.Assignment, { model.show(Section.Homework) }) {
-                        if (homework.isEmpty()) {
-                            PreviewEmpty(if (overview.all { it.homework == null }) "Cahier de textes indisponible." else "Aucun devoir à venir.")
-                        }
-                        homework.forEachIndexed { index, (learner, entry) ->
+                        homework.forEachIndexed { index, (learner, entry, message) ->
                             if (index > 0) PreviewDivider()
-                            PreviewLine(
-                                label = entry.subject,
-                                date = entry.date.format(DueDate),
-                                open = { model.show(Section.Homework, learner) },
-                                detail = entry.detail,
-                                avatar = if (showAvatars) { { LearnerAvatar(learner, state.avatarColors[learner.avatarKey] ?: 0, 24.dp) } } else null,
-                            )
+                            val avatar = previewAvatar(learner, showAvatars, state.avatarColors)
+                            if (entry == null) {
+                                PreviewEmpty(message, avatar)
+                            } else {
+                                PreviewLine(
+                                    label = entry.subject,
+                                    date = entry.date.format(DueDate),
+                                    open = { model.show(Section.Homework, learner) },
+                                    detail = entry.detail,
+                                    avatar = avatar,
+                                )
+                            }
                         }
                     }
                 }
@@ -480,6 +541,9 @@ private fun HomeContent(
         }
     }
 }
+
+private fun previewAvatar(learner: Learner, show: Boolean, colors: Map<String, Int>): (@Composable () -> Unit)? =
+    if (show) { { LearnerAvatar(learner, colors[learner.avatarKey] ?: 0, 24.dp) } } else null
 
 @Composable
 internal fun DemoLabel() {
@@ -569,11 +633,13 @@ private fun Chevron() {
 }
 
 @Composable
-private fun PreviewEmpty(message: String) {
-    Text(
-        message, Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 12.dp),
-        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+private fun PreviewEmpty(message: String, avatar: (@Composable () -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 11.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(message, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        avatar?.invoke()
+    }
 }
 
 @Composable
