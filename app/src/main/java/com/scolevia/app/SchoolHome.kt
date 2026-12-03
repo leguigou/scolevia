@@ -55,16 +55,15 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val HeaderDate = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRANCE)
-private val DueDate = DateTimeFormatter.ofPattern("d MMM", Locale.FRANCE)
 private val LessonTime = DateTimeFormatter.ofPattern("HH:mm", Locale.FRANCE)
 private val MenuSections = listOf(Section.Home, Section.Schedule, Section.Homework, Section.Grades)
 
 private data class LearnerPreview<T>(val learner: Learner, val entry: T? = null, val message: String = "")
 
 private fun <T> List<LearnerOverview>.homePreviews(
-    syncing: Boolean, unavailable: String, empty: String, entries: (LearnerOverview) -> List<T>?,
+    syncing: Boolean, unavailable: String, empty: String,
+    limit: Int = if (size > 1) 1 else 2, entries: (LearnerOverview) -> List<T>?,
 ): List<LearnerPreview<T>> {
-    val limit = if (size > 1) 1 else 2
     return flatMap { child ->
         val list = entries(child)
         when {
@@ -451,6 +450,7 @@ private fun HomeContent(
     }
     val now = currentSchoolTime()
     val today = now.toLocalDate()
+    val tomorrow = today.plusDays(1)
     val currentTime = now.toLocalTime()
     val syncing = state.sync != null
     val upcoming = overview.associate { child ->
@@ -459,15 +459,25 @@ private fun HomeContent(
     val cancellations = overview.mapNotNull { child ->
         upcoming[child.learner.id]?.firstOrNull(ScheduledLesson::cancelled)?.let { child.learner to it }
     }.sortedBy { it.second.start }
-    val topLessons = overview.homePreviews(syncing, "Emploi du temps indisponible.", "Aucun cours à venir aujourd’hui.") {
+    val topLessons = overview.homePreviews(syncing, "Emploi du temps indisponible.", "Aucun cours à venir aujourd’hui.",
+        limit = if (showAvatars) 2 else 3) {
         upcoming[it.learner.id]?.filterNot(ScheduledLesson::cancelled)
     }.sortedBy { it.entry?.start ?: LocalTime.MAX }
     val latestGrades = overview.homePreviews(syncing, "Notes indisponibles.", "Aucune note publiée pour cette période.") {
         it.grades?.sortedByDescending(Grade::received)
     }
-    val homework = overview.homePreviews(syncing, "Cahier de textes indisponible.", "Aucun devoir à venir.") {
-        it.homework?.filter { entry -> !entry.done && entry.date >= today }?.sortedBy(AgendaEntry::date)
+    val homework = overview.homePreviews(syncing, "Cahier de textes indisponible.", "Aucun devoir à venir.",
+        limit = Int.MAX_VALUE) { child ->
+        child.homework?.filter { !it.done && it.date >= today }?.sortedBy(AgendaEntry::date)?.let { pending ->
+            pending.takeWhile { it.date <= tomorrow }.ifEmpty {
+                val nextDate = pending.firstOrNull()?.date
+                pending.takeWhile { it.date == nextDate }
+            }
+        }
     }
+    val homeworkByDay = homework.mapNotNull { (learner, entry) -> entry?.let { learner to it } }
+        .groupBy { (_, entry) -> entry.date }.toSortedMap()
+    var openedHomework by rememberSaveable { mutableStateOf<String?>(null) }
 
     LazyColumn(
         modifier,
@@ -517,13 +527,49 @@ private fun HomeContent(
                                     date = entry.start?.format(LessonTime).orEmpty(),
                                     detail = listOfNotNull(
                                         "En cours".takeIf { inProgress },
-                                        entry.room.takeIf(String::isNotBlank)?.let { "Salle $it" },
                                         entry.notice.takeIf(String::isNotBlank),
+                                        entry.room.takeIf(String::isNotBlank)?.let { "Salle $it" },
+                                        entry.end?.let { "Fin ${it.format(LessonTime)}" },
                                     ).joinToString(" · "),
+                                    detailLines = 2,
+                                    extra = entry.teacher.takeIf(String::isNotBlank),
                                     open = { model.show(Section.Schedule, learner) },
                                     avatar = avatar,
                                 )
                             }
+                        }
+                    }
+                }
+                item {
+                    OverviewPanel("Devoirs à venir", Icons.AutoMirrored.Outlined.Assignment, { model.show(Section.Homework) }) {
+                        for ((date, entries) in homeworkByDay) {
+                            val label = when (date) {
+                                today -> "Pour aujourd’hui"
+                                tomorrow -> "Pour demain"
+                                else -> date.format(HeaderDate).replaceFirstChar { it.titlecase(Locale.FRANCE) }
+                            }
+                            Text(label, Modifier.padding(start = 11.dp, end = 11.dp, top = 10.dp, bottom = 3.dp)
+                                .semantics { heading() }, style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary)
+                            entries.forEachIndexed { index, (learner, assignment) ->
+                                if (index > 0) PreviewDivider()
+                                val resources = when (val count = assignment.resources.size) {
+                                    0 -> null
+                                    1 -> "1 document ou lien"
+                                    else -> "$count documents ou liens"
+                                }
+                                PreviewLine(
+                                    label = assignment.subject.ifBlank { "Devoir" },
+                                    open = { openedHomework = assignment.completionKey },
+                                    detail = assignment.detail,
+                                    detailLines = 3,
+                                    extra = resources,
+                                    avatar = previewAvatar(learner, showAvatars, state.avatarColors),
+                                )
+                            }
+                        }
+                        homework.filter { it.entry == null }.forEach { (learner, _, message) ->
+                            PreviewEmpty(message, previewAvatar(learner, showAvatars, state.avatarColors))
                         }
                     }
                 }
@@ -546,26 +592,12 @@ private fun HomeContent(
                         }
                     }
                 }
-                item {
-                    OverviewPanel("Devoirs à venir", Icons.AutoMirrored.Outlined.Assignment, { model.show(Section.Homework) }) {
-                        homework.forEachIndexed { index, (learner, entry, message) ->
-                            if (index > 0) PreviewDivider()
-                            val avatar = previewAvatar(learner, showAvatars, state.avatarColors)
-                            if (entry == null) {
-                                PreviewEmpty(message, avatar)
-                            } else {
-                                PreviewLine(
-                                    label = entry.subject,
-                                    date = entry.date.format(DueDate),
-                                    open = { model.show(Section.Homework, learner) },
-                                    detail = entry.detail,
-                                    avatar = avatar,
-                                )
-                            }
-                        }
-                    }
-                }
             }
+        }
+    }
+    openedHomework?.let { id ->
+        homework.firstNotNullOfOrNull { row -> row.entry?.takeIf { it.completionKey == id } }?.let { assignment ->
+            key(id) { HomeworkDetail(assignment, model) { openedHomework = null } }
         }
     }
 }
@@ -609,21 +641,30 @@ private fun OverviewPanel(title: String, icon: ImageVector, open: () -> Unit, co
 }
 
 @Composable
-private fun PreviewLine(label: String, date: String, open: () -> Unit, detail: String? = null, avatar: (@Composable () -> Unit)? = null) {
+private fun PreviewLine(
+    label: String, open: () -> Unit, date: String? = null, detail: String? = null, detailLines: Int = 1,
+    extra: String? = null, avatar: (@Composable () -> Unit)? = null,
+) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().clickable(onClick = open).heightIn(min = 48.dp).padding(horizontal = 11.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Box(Modifier.size(5.dp).background(colors.primary, CircleShape))
-        Text(date, Modifier.widthIn(min = 45.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        if (date != null) {
+            Text(date, Modifier.widthIn(min = 45.dp), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
         Column(Modifier.weight(1f)) {
             Text(label, style = MaterialTheme.typography.bodyMedium)
             if (!detail.isNullOrBlank()) {
                 Text(
                     detail.trim(), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    maxLines = detailLines, overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (extra != null) {
+                Text(extra, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         avatar?.invoke()
