@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -21,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -41,6 +41,8 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun SchoolSyncCard(sync: SchoolSync, modifier: Modifier, dismiss: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val phase = loadingPhase(duration = 1400)
     val section = when (sync.section) {
         Section.Grades -> "Notes et moyennes"
         Section.Homework -> "Devoirs et consignes"
@@ -48,11 +50,20 @@ internal fun SchoolSyncCard(sync: SchoolSync, modifier: Modifier, dismiss: () ->
         Section.Home -> "Informations scolaires"
     }
     Surface(modifier.widthIn(max = 350.dp), shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer, shadowElevation = 6.dp) {
-        Row(Modifier.padding(start = 14.dp, top = 7.dp, bottom = 7.dp),
+        color = colors.secondaryContainer,
+        contentColor = colors.onSecondaryContainer, shadowElevation = 6.dp) {
+        Row(Modifier.semantics { progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }.drawBehind {
+            val inset = 14.dp.toPx()
+            val width = size.width - 2 * inset
+            val height = 3.dp.toPx()
+            val y = size.height - 8.dp.toPx() - height
+            val radius = CornerRadius(height / 2)
+            val segment = width / 3
+            val offset = (1f - abs(2f * phase.value - 1f)) * (width - segment)
+            drawRoundRect(colors.onSecondaryContainer.copy(alpha = .16f), Offset(inset, y), Size(width, height), radius)
+            drawRoundRect(colors.primary, Offset(inset + offset, y), Size(segment, height), radius)
+        }.padding(start = 14.dp, top = 6.dp, bottom = 13.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(Modifier.size(21.dp), strokeWidth = 2.dp)
             Column(Modifier.weight(1f, fill = false).semantics { liveRegion = LiveRegionMode.Polite }) {
                 Text("Actualisation PRONOTE", style = MaterialTheme.typography.titleSmall)
                 Text(listOfNotNull(section, sync.learnerName).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
