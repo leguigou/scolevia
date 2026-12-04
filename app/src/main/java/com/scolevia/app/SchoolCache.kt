@@ -102,7 +102,7 @@ private fun encode(content: SchoolContent): JSONObject = when (content) {
         obj("date" to it.date.toString(), "subject" to it.subject, "room" to it.room,
             "teacher" to it.teacher, "group" to it.group, "status" to it.status,
             "cancelled" to it.cancelled, "replacement" to it.replacement, "activity" to it.activity,
-            "audienceLabel" to it.audienceLabel)
+            "audienceLabel" to it.audienceLabel, "inferredActivity" to it.inferredActivity)
             .put("start", it.start?.toString()).put("end", it.end?.toString())
     })
     is SchoolContent.FamilyGrades -> error("The cache stores grades by learner")
@@ -142,8 +142,9 @@ private fun decode(section: Section, data: JSONObject): SchoolContent {
                 it.optString("room"), it.optString("teacher"), it.optString("group"),
                 if (!it.has("cancelled") && status == "Annulé") "Statut à actualiser" else status,
                 cancelled = it.optBoolean("cancelled"), replacement = it.optBoolean("replacement"),
-                activity = it.optBoolean("activity"), audienceLabel = it.optString("audienceLabel"))
-        }, data.array("slots").let { slots -> (0 until slots.length()).map { LocalTime.parse(slots.getString(it)) } })
+                activity = it.optBoolean("activity"), audienceLabel = it.optString("audienceLabel"),
+                inferredActivity = it.optBoolean("inferredActivity"))
+        }.withOutingBlocks(), data.array("slots").let { slots -> (0 until slots.length()).map { LocalTime.parse(slots.getString(it)) } })
         Section.Home -> throw JSONException("Unexpected cached section")
     }
 }

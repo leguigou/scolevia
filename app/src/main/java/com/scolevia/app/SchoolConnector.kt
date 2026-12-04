@@ -76,6 +76,7 @@ data class ScheduledLesson(
     val replacement: Boolean = false,
     val activity: Boolean = false,
     val audienceLabel: String = "",
+    val inferredActivity: Boolean = false,
 ) {
     val notice: String get() = status.ifBlank { if (cancelled) "Annulé" else "" }
 }

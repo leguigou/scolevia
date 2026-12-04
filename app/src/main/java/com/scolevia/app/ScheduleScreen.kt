@@ -155,6 +155,9 @@ internal fun ScheduleScreen(
                         ScheduleDetailField("Durée du créneau", duration)
                         ScheduleDetailField("Accompagnateurs", lesson.teacher)
                         ScheduleDetailField("Lieu", lesson.room)
+                        if (lesson.inferredActivity) {
+                            Text("Créneau reconstitué à partir du planning PRONOTE.", color = colors.onSurfaceVariant)
+                        }
                         if (lesson.cancelled) Text(lesson.notice, color = colors.error)
                     } else {
                         if (lesson.room.isNotBlank()) Text("Salle · ${lesson.room}")

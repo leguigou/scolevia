@@ -325,12 +325,14 @@ internal class PronoteConnector : SchoolConnector {
         val hours = ends.objects()
         val items = courses.objects().mapNotNull { item ->
             val start = item.value("DateDuCours")
-            val day = date(start)?.takeIf { it in monday..end } ?: return@mapNotNull null
+            val activity = item.optBoolean("estSortiePedagogique")
+            val activityStart = if (activity) item.optString("strDateDebut") else ""
+            val activityEnd = if (activity) item.optString("strDateFin") else ""
+            val day = (date(start) ?: date(activityStart))?.takeIf { it in monday..end } ?: return@mapNotNull null
             val contents = item.array("ListeContenus").objects()
             fun labels(kind: Int) = contents.filter { it.optInt("G") == kind }
                 .map { it.optString("L") }.filter(String::isNotBlank).distinct().joinToString(", ")
             val status = item.value("Statut").ifBlank { (item.opt("Statut") as? String).orEmpty() }.trim()
-            val activity = item.optBoolean("estSortiePedagogique")
             val replacement = status.substringBefore(' ').equals("Remplacement", ignoreCase = true) &&
                 !status.contains("annul", ignoreCase = true)
             val subject = item.optString("motif").takeIf { activity && it.isNotBlank() }
@@ -339,8 +341,6 @@ internal class PronoteConnector : SchoolConnector {
             val place = item.optInt("place", -1)
             val duration = item.optInt("duree")
             val position = if (place >= 0 && duration > 0 && hours.size > 1) place % (hours.size - 1) + duration - 1 else -1
-            val activityStart = if (activity) item.optString("strDateDebut") else ""
-            val activityEnd = if (activity) item.optString("strDateFin") else ""
             val timeRange = TimeParts.findAll(activityStart).map { it.value }.toList()
             val finish = time(activityEnd) ?: timeRange.takeIf { it.size > 1 }?.lastOrNull()?.let(::time)
                 ?: time(item.value("DateDuCoursFin"))
@@ -359,16 +359,8 @@ internal class PronoteConnector : SchoolConnector {
                 item.optString("strRess").takeIf { activity && it.isNotBlank() } ?: labels(2), notice,
                 cancelled = cancelled, replacement = replacement && !cancelled, activity = activity,
                 audienceLabel = if (activity) item.optString("strGenreRess") else "")
-        }.sortedWith(compareBy(ScheduledLesson::date, ScheduledLesson::start, ScheduledLesson::subject))
-        // The feed may carry the original cancelled lesson alongside the published change.
-        val changes = items.filter { !it.cancelled && (it.replacement || it.activity) }
-        val visible = items.filterNot { lesson ->
-            lesson.cancelled && lesson.start != null && lesson.end != null && changes.any { change ->
-                change.date == lesson.date && change.start != null && change.end != null &&
-                    change.start <= lesson.start && change.end >= lesson.end
-            }
         }
-        return SchoolContent.Schedule(monday, visible, slots)
+        return SchoolContent.Schedule(monday, items.withOutingBlocks(), slots)
     }
 
     private fun week(session: PronoteSession, today: LocalDate): Int {
